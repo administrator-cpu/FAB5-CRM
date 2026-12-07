@@ -98,8 +98,20 @@ const deleteFromCloudinary = async (publicId) => {
   return cloudinary.uploader.destroy(publicId);
 };
 
+// Removes a stored file ({ publicId, storage } as saved with the document), on disk or on Cloudinary.
+const deleteStoredDocument = async (stored) => {
+  if (!stored?.publicId) return;
+  if (stored.storage === STORAGE_DRIVERS.LOCAL) {
+    const absPath = resolveLocalPath(stored.publicId);
+    if (absPath) await fs.rm(absPath, { force: true });
+    return;
+  }
+  await deleteFromCloudinary(stored.publicId);
+};
+
 module.exports = {
   uploadDocument,
+  deleteStoredDocument,
   uploadToCloudinary,
   deleteFromCloudinary,
 };

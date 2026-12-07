@@ -1,7 +1,7 @@
 const ExcelJS = require("exceljs");
 const IpJustificationForm = require("../models/ipJustificationForm.model");
 const Customer = require("../models/customerModel");
-const { uploadDocument } = require("../services/upload.service");
+const { uploadDocument, deleteStoredDocument } = require("../services/upload.service");
 const divsign = require("../services/divsign.service");
 const esignSend = require("../services/esignSend.service");
 const generateOpportunityId = require("../services/opportunityId.service");
@@ -312,6 +312,30 @@ const uploadSignedIpJustification = asyncHandler(async (req, res, next) => {
   res.status(200).json({ success: true, message: `Signed form ${form.formNumber} saved`, form });
 });
 
+// DELETE /api/ip-justification/:id: only while the form is a draft. Once it has been sent for eSign
+// (even if that request was later superseded or declined) or a signed copy is on it, it stays as a record.
+const deleteIpJustificationForm = asyncHandler(async (req, res, next) => {
+  const loaded = await loadForm(req, next, { forEdit: true });
+  if (!loaded) return;
+  const { form } = loaded;
+  if (form.status === "Signed" || form.signedDocument?.url) {
+    return next(new AppError("This form has been signed and can't be deleted", 400));
+  }
+  if (form.esignRequests?.length) {
+    return next(new AppError("This form has been sent for eSign and can't be deleted", 400));
+  }
+
+  await form.deleteOne();
+  // Best effort: the record is gone either way, a leftover file is only wasted space.
+  const files = [form.generatedDocument, form.networkDiagram].filter((f) => f?.publicId);
+  const results = await Promise.allSettled(files.map((f) => deleteStoredDocument(f)));
+  results.forEach((r, i) => {
+    if (r.status === "rejected") logger.warn("Couldn't remove a deleted IP form's file", { formNumber: form.formNumber, publicId: files[i].publicId, error: r.reason?.message });
+  });
+  logger.info("✓ IP justification form deleted", { formNumber: form.formNumber, customer: form.customer, by: req.user._id });
+  res.json({ success: true, message: `Form ${form.formNumber} deleted` });
+});
+
 // GET /api/ip-justification/export: Excel of customers' IP addresses from their IP justification forms.
 // Sheet "IP Addresses": one row per address / block / range, with its form and status. Sheet "By Customer":
 // totals per customer. Admins and owners get every customer; employees only the customers they manage.
@@ -406,6 +430,7 @@ const exportIpAddresses = asyncHandler(async (req, res) => {
 
 module.exports = {
   exportIpAddresses,
+  deleteIpJustificationForm,
   createIpJustificationForm,
   listCustomerIpJustificationForms,
   getIpJustificationForm,
