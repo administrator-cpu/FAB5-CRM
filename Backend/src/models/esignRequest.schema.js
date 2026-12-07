@@ -13,7 +13,7 @@ const SignatureBoxSchema = new mongoose.Schema({
 // Sending a document again adds a new entry.
 const EsignRequestSchema = new mongoose.Schema({
   // CAF_PO: the CAF and PO joined into one PDF so the customer signs once (see parts).
-  docType: { type: String, enum: ["CAF", "PO", "RMACD", "CAF_PO"], required: true },
+  docType: { type: String, enum: ["CAF", "PO", "RMACD", "CAF_PO", "IP_JUSTIFICATION"], required: true },
   // CAF_PO only: where each document sits in the combined PDF, and its signed copy once split back out.
   parts: [
     {

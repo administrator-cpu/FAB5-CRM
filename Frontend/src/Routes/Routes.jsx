@@ -29,6 +29,7 @@ const TeamMate = lazy(() => import("../Components/Dashboard/TeamMate"));
 const SupportPage = lazy(() => import("../Pages/SupportPage"));
 const EditRegectedConnection = lazy(() => import("../Components/Connection/EditRegectedConnection"));
 const BulkConnectionUpload = lazy(() => import("../Components/Connection/BulkConnectionUpload"));
+const IpJustificationFormPage = lazy(() => import("../Components/Customer/IpJustificationFormPage"));
 const ReportsDashboard = lazy(() => import("../Pages/ReportsDashboard"));
 
 
@@ -46,6 +47,8 @@ export const router = createBrowserRouter(
           <Route index element={<CustomerSumDetails />} />
           <Route path="create" element={<CreateConnection />} />
           <Route path="bulk" element={<BulkConnectionUpload />} />
+          <Route path="ip-justification/new" element={<IpJustificationFormPage />} />
+          <Route path="ip-justification/:formId/edit" element={<IpJustificationFormPage />} />
           <Route path="connection/:cid/manage" element={<ManageOrder />} />
           <Route path="connection/:cid/history" element={<HistoryCard />} />
           <Route path="connection/:cid/edit" element={<EditRegectedConnection />} />

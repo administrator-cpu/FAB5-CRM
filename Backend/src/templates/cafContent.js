@@ -53,6 +53,20 @@ const IP_UTILIZATION = {
   emptyRows: 4,
 };
 
+// The Customer IP Address Justification Form: printed blank in the CAF (TERMS_BLOCKS) and filled in by the
+// standalone IP justification form (ipJustificationGenerator).
+const IP_FORM_INTRO = [
+  {"type":"para","runs":[{"text":"Fab Five Network Pvt. Ltd. ","bold":true},{"text":"provides Wireless and Wire line & Optical Fiber Internet connectivity to its customers. Any customer using the Fab Five Network Pvt. Ltd.","bold":false},{"text":" ","bold":true},{"text":"for accessing the Internet are allocated IP addresses in the public IP address space allocated to Fab Five Network Pvt. Ltd.","bold":false},{"text":" ","bold":true},{"text":"by APNIC (Asia Pacific Network information Centre) and IRINN ( Indian Registry for Internet Names and Numbers ). IRINN and APNIC is the organization responsible for managing and authorizing allocation of IP addresses in the Asia Pacific region including India.","bold":false}],"align":"justify"},
+  {"type":"para","runs":[{"text":"All the IP addresses allocated by Fab Five Network Pvt. Ltd.","bold":false},{"text":" ","bold":true},{"text":"to its customers have to be justified to APNIC and IRINN. By default Fab Five Network Pvt. Ltd.","bold":false},{"text":" ","bold":true},{"text":" allocates a /30 IP address block (4 IP addresses), which will support typical requirements for most customers (e.g. DNS server, Mail server, Web server, and 100 workstations).","bold":false}],"align":"justify"},
+  {"type":"para","runs":[{"text":"Fab Five Network Pvt. Ltd.","bold":false},{"text":" ","bold":true},{"text":"is required to justify IP address assignment to APNIC and IRINN to ensure adherence to policies and guidelines set by APNIC and IRINN for responsible use of IP address space. They are allocated / assigned to customers based upon documented justification. Fab Five Network Pvt. Ltd.","bold":false},{"text":" ","bold":true},{"text":" will make necessary allocations within 7 business days of the completed justification for reaching us.","bold":false}],"align":"justify"},
+  {"type":"para","runs":[{"text":"Please fill out the necessary details in the justification form below.","bold":false}],"align":"justify"},
+];
+
+const IP_FORM_CLOSING = [
+  {"type":"para","align":"justify","runs":[{"text":"(a) Customer /subscriber confirm & accept to maintain centralized authentication for internet service including Wi-Fi usage. (b) Customer /subscriber confirm & accept to maintain NAT SYS log parameters for three (3) years for any NAT mechanism deployed.(c) Customer/subscriber accepts & conform that he is not running any of the activities Covered Under other Service provider (OSP) license issued by Department of Telecommunication (DOT).","bold":false}]},
+  {"type":"para","runs":[{"text":"Please attach a detailed network diagram clearly mentioning internal distribution of public IP addresses","bold":true}],"align":"left"},
+];
+
 const TERMS_BLOCKS = [
   {"type":"heading","text":"The customer understands and acknowledges that","align":"center"},
   {"type":"para","runs":[{"text":"Fab Five Network Pvt. Ltd. ","bold":true},{"text":"is an Class- A “UL” Internet Services Provider and having a licensed by the Government of India (Ministry of Communications and Information Technology, Department of Telecommunications) to provide Internet Services across India","bold":false},{"text":".","bold":true}],"align":"left"},
@@ -171,14 +185,10 @@ const TERMS_BLOCKS = [
   {"type":"diagramBox"},
   {"type":"pageBreak"},
   {"type":"heading","text":"Customer IP Address Justification Form","align":"left"},
-  {"type":"para","runs":[{"text":"Fab Five Network Pvt. Ltd. ","bold":true},{"text":"provides Wireless and Wire line & Optical Fiber Internet connectivity to its customers. Any customer using the Fab Five Network Pvt. Ltd.","bold":false},{"text":" ","bold":true},{"text":"for accessing the Internet are allocated IP addresses in the public IP address space allocated to Fab Five Network Pvt. Ltd.","bold":false},{"text":" ","bold":true},{"text":"by APNIC (Asia Pacific Network information Centre) and IRINN ( Indian Registry for Internet Names and Numbers ). IRINN and APNIC is the organization responsible for managing and authorizing allocation of IP addresses in the Asia Pacific region including India.","bold":false}],"align":"justify"},
-  {"type":"para","runs":[{"text":"All the IP addresses allocated by Fab Five Network Pvt. Ltd.","bold":false},{"text":" ","bold":true},{"text":"to its customers have to be justified to APNIC and IRINN. By default Fab Five Network Pvt. Ltd.","bold":false},{"text":" ","bold":true},{"text":" allocates a /30 IP address block (4 IP addresses), which will support typical requirements for most customers (e.g. DNS server, Mail server, Web server, and 100 workstations).","bold":false}],"align":"justify"},
-  {"type":"para","runs":[{"text":"Fab Five Network Pvt. Ltd.","bold":false},{"text":" ","bold":true},{"text":"is required to justify IP address assignment to APNIC and IRINN to ensure adherence to policies and guidelines set by APNIC and IRINN for responsible use of IP address space. They are allocated / assigned to customers based upon documented justification. Fab Five Network Pvt. Ltd.","bold":false},{"text":" ","bold":true},{"text":" will make necessary allocations within 7 business days of the completed justification for reaching us.","bold":false}],"align":"justify"},
-  {"type":"para","runs":[{"text":"Please fill out the necessary details in the justification form below.","bold":false}],"align":"justify"},
+  ...IP_FORM_INTRO,
   {"type":"ipJustificationTable"},
   {"type":"ipUtilizationTable"},
-  {"type":"para","align":"justify","runs":[{"text":"(a) Customer /subscriber confirm & accept to maintain centralized authentication for internet service including Wi-Fi usage. (b) Customer /subscriber confirm & accept to maintain NAT SYS log parameters for three (3) years for any NAT mechanism deployed.(c) Customer/subscriber accepts & conform that he is not running any of the activities Covered Under other Service provider (OSP) license issued by Department of Telecommunication (DOT).","bold":false}]},
-  {"type":"para","runs":[{"text":"Please attach a detailed network diagram clearly mentioning internal distribution of public IP addresses","bold":true}],"align":"left"},
+  ...IP_FORM_CLOSING,
   {"type":"signRow","labels":["Subscriber Signature","Date","Place"]},
 
 ];
@@ -190,5 +200,7 @@ module.exports = {
   OFFICE_USE_LINES,
   IP_JUSTIFICATION_ROWS,
   IP_UTILIZATION,
+  IP_FORM_INTRO,
+  IP_FORM_CLOSING,
   TERMS_BLOCKS,
 };
