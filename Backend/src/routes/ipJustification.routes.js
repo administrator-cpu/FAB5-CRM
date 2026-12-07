@@ -3,7 +3,7 @@ const upload = require("../middlewares/uploadMiddleware");
 const { protect, authorize } = require("../middlewares/authMiddleware");
 const ROLES = require("../constants/roles");
 const {
-  exportIpAddresses, createIpJustificationForm, listCustomerIpJustificationForms, getIpJustificationForm,
+  exportIpAddresses, deleteIpJustificationForm, createIpJustificationForm, listCustomerIpJustificationForms, getIpJustificationForm,
   updateIpJustificationForm, sendIpJustificationForEsign, uploadSignedIpJustification,
 } = require("../controllers/ipJustification.controller");
 
@@ -19,6 +19,7 @@ router.post("/customer/:customerId", protect, authorize(...editors), upload.sing
 router.get("/customer/:customerId", protect, authorize(...viewers), listCustomerIpJustificationForms);
 router.get("/:id", protect, authorize(...viewers), getIpJustificationForm);
 router.put("/:id", protect, authorize(...editors), upload.single("networkDiagram"), updateIpJustificationForm);
+router.delete("/:id", protect, authorize(...editors), deleteIpJustificationForm);
 router.post("/:id/esign", protect, authorize(...editors), sendIpJustificationForEsign);
 router.patch("/:id/signed", protect, authorize(...editors), upload.single("signedForm"), uploadSignedIpJustification);
 

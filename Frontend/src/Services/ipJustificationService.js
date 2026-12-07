@@ -19,6 +19,11 @@ export const ipJustificationService = {
     const { data } = await api.put(`/ip-justification/${formId}`, formData);
     return data;
   },
+  // Only a form that was never sent for eSign and isn't signed can be deleted.
+  remove: async (formId) => {
+    const { data } = await api.delete(`/ip-justification/${formId}`);
+    return data;
+  },
   sendForEsign: async (formId, payload) => {
     const { data } = await api.post(`/ip-justification/${formId}/esign`, payload);
     return data;

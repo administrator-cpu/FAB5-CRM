@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { FileDown, ExternalLink, CheckCircle2, Clock, Pencil, Send, Upload, Plus, Paperclip } from "lucide-react";
+import { FileDown, ExternalLink, CheckCircle2, Clock, Pencil, Send, Upload, Plus, Paperclip, Trash2 } from "lucide-react";
 import toast from "react-hot-toast";
 import { handleRequest } from "../../Services/handleRequest";
 import { ipJustificationService } from "../../Services/ipJustificationService";
@@ -24,7 +24,18 @@ const FormCard = ({ form, customer, canManage, onChanged }) => {
   const [showEsign, setShowEsign] = useState(false);
   const [file, setFile] = useState(null);
   const [uploading, setUploading] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const signed = form.status === "Signed";
+  // A draft can be deleted; once sent for eSign or signed it stays as a record.
+  const canDelete = canManage && !signed && !form.signedDocument?.url && !(form.esignRequests || []).length;
+
+  const handleDelete = async () => {
+    if (!window.confirm(`Delete form ${form.formNumber}? This can't be undone.`)) return;
+    setDeleting(true);
+    const result = await handleRequest(() => ipJustificationService.remove(form._id), "Form deleted");
+    setDeleting(false);
+    if (result) onChanged();
+  };
 
   // Requests made stale by an edit aren't shown; the newest of the rest is.
   const latestEsign = [...(form.esignRequests || [])].reverse().find((r) => r.status !== "SUPERSEDED") || null;
@@ -87,6 +98,13 @@ const FormCard = ({ form, customer, canManage, onChanged }) => {
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-700 bg-white border border-gray-200 hover:bg-gray-100 rounded">
             <Pencil size={14} /> Edit
           </Link>
+        )}
+        {canDelete && (
+          <button type="button" onClick={handleDelete} disabled={deleting}
+            title="Delete this form (only possible until it is sent for eSign)"
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-600 bg-white border border-red-200 hover:bg-red-50 disabled:opacity-60 rounded">
+            <Trash2 size={14} /> {deleting ? "Deleting…" : "Delete"}
+          </button>
         )}
       </div>
 
