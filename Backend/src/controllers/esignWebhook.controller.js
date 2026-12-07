@@ -2,9 +2,11 @@ const crypto = require("crypto");
 const mongoose = require("mongoose");
 const Connection = require("../models/connectionModel");
 const BulkBatch = require("../models/bulkBatch.model");
+const IpJustificationForm = require("../models/ipJustificationForm.model");
 const { uploadDocument } = require("../services/upload.service");
 const divsign = require("../services/divsign.service");
 const { splitPdf } = require("../utils/pdfCombine");
+const { writeOnLine } = require("../utils/pdfStamp");
 const {
   areSignedDocumentsLocked, applySignedDocuments, hasSignedDocuments, isRmacdFormOpen,
 } = require("../utils/signedDocuments");
@@ -19,8 +21,9 @@ const OTHER_STATUSES = ["DECLINED", "EXPIRED", "CANCELLED"];
 
 const FOLDERS = {
   CAF: "crm/connections/cafs", PO: "crm/connections/purchaseOrders", RMACD: "crm/connections/rmacd", CAF_PO: "crm/connections/esign",
+  IP_JUSTIFICATION: "crm/customers/ipJustification/signed",
 };
-const LABELS = { CAF_PO: "CAF & PO" };
+const LABELS = { CAF_PO: "CAF & PO", IP_JUSTIFICATION: "IP justification form" };
 const SAVE_ATTEMPTS = 3;
 // Deleted and cancelled connections of a batch no longer need signed documents.
 const LIVE_BATCH_CONNECTION = { $nin: ["Deleted", "Cancelled"] };
@@ -184,8 +187,32 @@ const applyToBatch = async (documentId, outcome) => {
   return { alreadyReceived, applied, skipped, docType: request.docType, batch };
 };
 
+// Customer IP justification form: the signed PDF becomes the form's signed copy, unless the form was
+// edited after this request went out (SUPERSEDED) or already signed another way; then it is kept on the
+// request only.
+const applyToIpForm = async (documentId, outcome) => {
+  let result = { alreadyReceived: false, applied: false };
+  const form = await saveWithRetry(
+    () => IpJustificationForm.findOne({ "esignRequests.documentId": documentId }),
+    (doc) => {
+      const request = doc.esignRequests.find((r) => r.documentId === documentId);
+      result = { alreadyReceived: isFinished(request), applied: false };
+      if (result.alreadyReceived) return false;
+      const superseded = request.status === "SUPERSEDED";
+      recordOutcome(request, outcome);
+      if (outcome.signedFile && !superseded && doc.status !== "Signed") {
+        doc.signedDocument = { ...(outcome.datedFile || outcome.signedFile), uploadedAt: new Date(), source: "esign" };
+        doc.status = "Signed";
+        result.applied = true;
+      }
+      return true;
+    },
+  );
+  return { ...result, form };
+};
+
 // POST /api/esign/webhooks/ehastakshar: DIVSign calls this when a document we sent is fully
-// signed (or declined / expired). The documentId says which connection / batch request it is.
+// signed (or declined / expired). The documentId says which connection / batch / IP form request it is.
 const divsignCallback = asyncHandler(async (req, res, next) => {
   const documentId = String(req.body.documentId || "").trim();
   if (!documentId) return next(new AppError("documentId is required", 400));
@@ -196,11 +223,12 @@ const divsignCallback = asyncHandler(async (req, res, next) => {
   }
   const completed = COMPLETED_STATUSES.includes(status);
 
-  const [connection, batch] = await Promise.all([
+  const [connection, batch, ipForm] = await Promise.all([
     Connection.findOne({ "esignRequests.documentId": documentId }).select("esignRequests opportunityId"),
     BulkBatch.findOne({ "esignRequests.documentId": documentId }).select("esignRequests batchNumber"),
+    IpJustificationForm.findOne({ "esignRequests.documentId": documentId }).select("esignRequests formNumber generatedDocument.dateLine"),
   ]);
-  const owner = connection || batch;
+  const owner = connection || batch || ipForm;
   if (!owner) return next(new AppError("No eSign request found for this documentId", 404));
   const request = owner.esignRequests.find((r) => r.documentId === documentId);
 
@@ -215,7 +243,7 @@ const divsignCallback = asyncHandler(async (req, res, next) => {
   }
 
   // The signed PDF (and, for a combined CAF & PO, its two halves) is stored once, before anything is saved.
-  const ref = connection?.opportunityId || batch?.batchNumber;
+  const ref = connection?.opportunityId || batch?.batchNumber || ipForm?.formNumber;
   let signedFile = null;
   let partFiles = null;
   if (completed) {
@@ -250,6 +278,39 @@ const divsignCallback = asyncHandler(async (req, res, next) => {
     partFiles,
     completedAt: req.body.signedAt && !Number.isNaN(Date.parse(req.body.signedAt)) ? new Date(req.body.signedAt) : new Date(),
   };
+
+  // IP justification form: write the signing date on its Date line. That dated copy becomes the form's
+  // signed document; the PDF exactly as DIVSign sent it stays on the eSign request.
+  const dateLine = ipForm?.generatedDocument?.dateLine;
+  if (ipForm && signedFile && dateLine?.page) {
+    const signedOn = outcome.completedAt.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+    const dated = await writeOnLine(req.file.buffer, dateLine, signedOn).catch((error) => {
+      logger.warn("Could not write the signing date on the signed IP justification form", { ref, error: error.message });
+      return null;
+    });
+    if (dated) {
+      const stored = await uploadDocument({ buffer: dated, mimetype: "application/pdf", size: dated.length }, FOLDERS.IP_JUSTIFICATION);
+      outcome.datedFile = { fileName: `IP_Justification_${ref}_signed.pdf`, ...stored };
+    }
+  }
+
+  if (ipForm) {
+    const result = await applyToIpForm(documentId, outcome);
+    if (result.alreadyReceived) {
+      return res.status(200).json({ success: true, message: "Already received", documentId, applied: false });
+    }
+    logger.info("✓ eSign callback processed", { formNumber: result.form.formNumber, documentId, status, applied: result.applied });
+    return res.status(200).json({
+      success: true,
+      message: !completed
+        ? `Status ${status} recorded`
+        : result.applied
+          ? `Signed IP justification form ${result.form.formNumber} saved`
+          : `Signed IP justification form stored on the request only (the form was edited or signed since it was sent)`,
+      documentId,
+      applied: result.applied,
+    });
+  }
 
   if (connection) {
     const result = await applyToConnection(documentId, outcome);

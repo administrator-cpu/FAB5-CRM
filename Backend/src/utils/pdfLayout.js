@@ -224,7 +224,10 @@ const gradientHeading = (doc, text, { align = "left", fontSize = 10, keepWithNex
 
 // signatureAt: index of the label whose line is signed on; it's recorded in doc.signatureBoxes
 // (like signatureCaption) so eSign can stamp there.
-const signRow = (doc, labels, { gapBefore = 18, signatureAt } = {}) => {
+// values: { label: text } printed on that label's line (e.g. { Place: "New Delhi" }).
+// recordLines: labels whose line position is recorded in doc.fieldLines ({ label, page, x, y, width },
+// y = the line), so text can be written on it later (e.g. the signing date on the signed copy).
+const signRow = (doc, labels, { gapBefore = 18, signatureAt, values = {}, recordLines = [] } = {}) => {
   ensureSpace(doc, gapBefore + 10);
   doc.y += gapBefore;
   const y = doc.y;
@@ -242,6 +245,13 @@ const signRow = (doc, labels, { gapBefore = 18, signatureAt } = {}) => {
       // y is the top of the row: the labels sit on the line itself, so the stamp goes above them.
       const range = doc.bufferedPageRange();
       (doc.signatureBoxes ||= []).push({ page: range.start + range.count, x: lineStart, y, width: lineWidth - 14 });
+    }
+    if (values[label]) {
+      doc.text(String(values[label]), lineStart + 4, y, { width: lineWidth - 22, lineBreak: false, ellipsis: true });
+    }
+    if (recordLines.includes(label)) {
+      const range = doc.bufferedPageRange();
+      (doc.fieldLines ||= []).push({ label, page: range.start + range.count, x: lineStart, y: y + 9, width: lineWidth - 14 });
     }
     x += labelWidths[i] + lineWidth;
   });
@@ -312,6 +322,7 @@ const renderPdf = ({ title, subject, margins = MARGIN }, draw) => new Promise((r
       const pdf = Buffer.concat(chunks);
       pdf.pageCount = pageCount;
       pdf.signatureBoxes = doc.signatureBoxes || [];
+      pdf.fieldLines = doc.fieldLines || [];
       resolve(pdf);
     });
     doc.on("error", reject);

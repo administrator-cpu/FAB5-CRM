@@ -11,6 +11,7 @@ import ConnectionList from "../Connection/ConnectionList";
 import CustomerHeaderCard from "../Customer/CustomerHeaderCard";
 import CustomerBillingSection from "../Customer/CustomerBillingSection";
 import CustomerDocumentsSection from "../Customer/CustomerDocumentsSection";
+import IpJustificationSection from "../Customer/IpJustificationSection";
 import CustomerDeleteModal from "../Customer/CustomerDeleteModal";
 import BillingDeleteModal from "../Customer/BillingDeleteModal"; // Import your new modal
 
@@ -357,6 +358,8 @@ const executeBillingDelete = async () => {
       />
 
       <CustomerDocumentsSection documents={customer?.documents} userRole={user?.role} />
+
+      <IpJustificationSection customer={customer} user={user} />
 
       <div className="mt-4 flex items-center justify-between">
         <h2 className="text-lg font-bold text-gray-800">

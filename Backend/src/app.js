@@ -24,6 +24,7 @@ const dashboardRoutes = require("./routes/dashboard.routes");
 const InternalRoutes = require("./routes/internalBi.routes");
 const salesTargetRoutes = require("./routes/salesTarget.routes");
 const esignWebhookRoutes = require("./routes/esignWebhook.routes");
+const ipJustificationRoutes = require("./routes/ipJustification.routes");
 
 const app = express();
 const server = http.createServer(app);
@@ -171,6 +172,7 @@ app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/internal", InternalRoutes);
 app.use("/api/sales-targets", salesTargetRoutes);
 app.use("/api/esign", esignWebhookRoutes);
+app.use("/api/ip-justification", ipJustificationRoutes);
 
 // ──────────────── Health Check Endpoint ─────────────────────────────
 app.get("/health", (req, res) => {

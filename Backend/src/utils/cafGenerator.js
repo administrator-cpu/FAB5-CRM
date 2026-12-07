@@ -6,8 +6,9 @@ const {
 } = require("./pdfLayout");
 const {
   PHOTO_BOX_TEXT, ACCEPTANCE_DECLARATION, OFFICE_USE_LINES,
-  IP_JUSTIFICATION_ROWS, IP_UTILIZATION, TERMS_BLOCKS,
+  TERMS_BLOCKS,
 } = require("../templates/cafContent");
+const { drawIpJustificationTable, drawIpUtilizationTable } = require("./ipFormTables");
 
 // Page 1 only: the header is taller so the photo box fits on its right, above the header line.
 const PHOTO_BOX = { width: 80, height: 92 };
@@ -149,63 +150,7 @@ const drawDiagramBox = (doc) => {
   doc.y += height;
 };
 
-const drawIpJustificationTable = (doc) => {
-  const cols = [28, 250, CONTENT_WIDTH - 278];
-  const pad = 5;
-  doc.y += 6;
-
-  IP_JUSTIFICATION_ROWS.forEach((label, i) => {
-    doc.font(FONT.regular).fontSize(8.5);
-    const rowHeight = Math.max(18, doc.heightOfString(label, { width: cols[1] - pad * 2 }) + 8);
-    ensureSpace(doc, rowHeight);
-    const y = doc.y;
-    let x = MARGIN.left;
-    cols.forEach((w) => {
-      doc.rect(x, y, w, rowHeight).lineWidth(0.6).stroke(COLORS.border);
-      x += w;
-    });
-    doc.fillColor(COLORS.text)
-      .text(String(i + 1), MARGIN.left, y + 4.5, { width: cols[0], align: "center" })
-      .text(label, MARGIN.left + cols[0] + pad, y + 4.5, { width: cols[1] - pad * 2 });
-    doc.x = MARGIN.left;
-    doc.y = y + rowHeight;
-  });
-  doc.y += 10;
-};
-
-const drawIpUtilizationTable = (doc) => {
-  const cols = [300, 100, CONTENT_WIDTH - 400];
-  const pad = 5;
-  doc.font(FONT.bold).fontSize(8.5);
-
-  ensureSpace(doc, 20);
-  let y = doc.y;
-  doc.rect(MARGIN.left, y, CONTENT_WIDTH, 18).lineWidth(0.6).fillAndStroke(COLORS.labelFill, COLORS.border);
-  doc.fillColor(COLORS.text).text(IP_UTILIZATION.title, MARGIN.left, y + 5, { width: CONTENT_WIDTH, align: "center" });
-  doc.y = y + 18;
-
-  const headerHeight = Math.max(...IP_UTILIZATION.columns.map((c, i) =>
-    doc.heightOfString(c, { width: cols[i] - pad * 2 }))) + 10;
-  const rows = [IP_UTILIZATION.columns, ...Array(IP_UTILIZATION.emptyRows).fill(["", "", ""])];
-
-  rows.forEach((cells, r) => {
-    const rowHeight = r === 0 ? headerHeight : 18;
-    ensureSpace(doc, rowHeight);
-    y = doc.y;
-    let x = MARGIN.left;
-    cells.forEach((cell, i) => {
-      doc.rect(x, y, cols[i], rowHeight).lineWidth(0.6).stroke(COLORS.border);
-      if (cell) {
-        doc.font(r === 0 ? FONT.bold : FONT.regular).fontSize(8).fillColor(COLORS.text)
-          .text(cell, x + pad, y + 5, { width: cols[i] - pad * 2, align: i === 0 ? "left" : "center" });
-      }
-      x += cols[i];
-    });
-    doc.x = MARGIN.left;
-    doc.y = y + rowHeight;
-  });
-  doc.y += 10;
-};
+// IP Address Justification Form tables: shared with the standalone form (utils/ipFormTables).
 
 const drawTermsPages = (doc) => {
   doc.addPage();
