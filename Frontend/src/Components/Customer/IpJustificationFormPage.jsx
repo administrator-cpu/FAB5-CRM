@@ -100,7 +100,9 @@ function IpJustificationFormPage() {
   }, [isEdit, formId]);
 
   // Questions 1–5 as the CRM holds them now (the server refills them the same way on save).
-  const billing = billingProfiles.find((p) => p._id === billingProfileId) || billingProfiles[0];
+  // One address: used as is. Several: the user picks one (nothing is assumed).
+  const multipleAddresses = billingProfiles.length > 1;
+  const billing = billingProfiles.find((p) => p._id === billingProfileId) || (multipleAddresses ? null : billingProfiles[0]);
   const crmValues = {
     organizationName: customer?.name || "",
     address: formatAddress(billing),
@@ -117,12 +119,13 @@ function IpJustificationFormPage() {
     e.preventDefault();
     const ipCount = Number(answers.ipAddressesRequired);
     if (!Number.isInteger(ipCount) || ipCount < 1) return toast.error("Enter the number of IP addresses required (question 10)");
+    if (multipleAddresses && !billing) return toast.error("Choose the customer's address for the form (question 2)");
 
     const formData = new FormData();
     USER_FIELDS.forEach((f) => formData.append(f, valueOf(f)));
     const filled = rows.filter((r) => r.equipment.trim() || r.ipAddresses.trim() || r.remark.trim());
     formData.append("utilization", JSON.stringify(filled));
-    if (billingProfileId) formData.append("billingProfileId", billingProfileId);
+    if (billing?._id) formData.append("billingProfileId", billing._id);
     formData.append("place", place.trim());
     if (diagram) formData.append("networkDiagram", diagram);
     if (isEdit && removeDiagram && !diagram) formData.append("removeNetworkDiagram", "true");
@@ -188,9 +191,11 @@ function IpJustificationFormPage() {
                 <td className={`border border-gray-400 p-0 ${q.crm ? "bg-gray-50" : ""}`}>
                   {q.crm ? (
                     <div className="flex items-start gap-2 px-2 py-1.5" title="Filled from the CRM: change it on the customer record">
-                      {q.crm === "address" && billingProfiles.length > 1 ? (
-                        <select value={billingProfileId || billing?._id || ""} onChange={(e) => setBillingProfileId(e.target.value)}
-                          className="w-full bg-transparent text-[13px] focus:outline-none">
+                      {q.crm === "address" && multipleAddresses ? (
+                        <select value={billing?._id || ""} onChange={(e) => setBillingProfileId(e.target.value)} required
+                          title="This customer has more than one address: choose the one for this form"
+                          className={`w-full rounded border bg-white px-1.5 py-1 text-[13px] focus:outline-none focus:ring-1 focus:ring-indigo-400 ${billing ? "border-gray-300 text-gray-800" : "border-amber-400 text-amber-700"}`}>
+                          <option value="" disabled>Select address ({billingProfiles.length} on record)</option>
                           {billingProfiles.map((p) => (
                             <option key={p._id} value={p._id}>{p.label ? `${p.label}: ` : ""}{formatAddress(p)}</option>
                           ))}
@@ -198,7 +203,7 @@ function IpJustificationFormPage() {
                       ) : (
                         <span className="flex-1 text-gray-800">{crmValues[q.crm] || <em className="text-red-600">Missing in CRM</em>}</span>
                       )}
-                      <Lock size={12} className="text-gray-400 mt-1 shrink-0" />
+                      {!(q.crm === "address" && multipleAddresses) && <Lock size={12} className="text-gray-400 mt-1 shrink-0" />}
                     </div>
                   ) : q.multiline ? (
                     <textarea rows={2} value={answers[q.field]} placeholder={q.placeholder}
@@ -214,7 +219,7 @@ function IpJustificationFormPage() {
           </tbody>
         </table>
         <p className="mt-1 text-[11px] text-gray-500 flex items-center gap-1">
-          <Lock size={11} /> Rows 1–4 come from the customer record in the CRM; edit the customer to change them. Row 5 starts as the customer's email and can be changed.
+          <Lock size={11} /> Rows 1–4 come from the customer record in the CRM; edit the customer to change them (if the customer has several addresses, choose one in row 2). Row 5 starts as the customer's email and can be changed.
         </p>
 
         <table className="w-full mt-6 border-collapse border border-gray-400">

@@ -166,6 +166,10 @@ const createIpJustificationForm = asyncHandler(async (req, res, next) => {
   if (req.body.billingProfileId && !customer.billingProfile.id(req.body.billingProfileId)) {
     return next(new AppError("Selected billing address does not belong to this customer", 400));
   }
+  // A customer with several addresses: the user must say which one goes on the form.
+  if (!req.body.billingProfileId && (customer.billingProfile?.length || 0) > 1) {
+    return next(new AppError("This customer has more than one address: choose the address for the form", 400));
+  }
   const form = new IpJustificationForm({
     formNumber: await newFormNumber(),
     customer: customer._id,
