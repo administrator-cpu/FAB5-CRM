@@ -7,6 +7,7 @@ const asyncHandler = require("../utils/asyncHandler");
 const AppError = require("../utils/AppError");
 const logger = require("../utils/logger");
 const ROLES = require("../constants/roles");
+const { DISCONNECTION_REASONS, DETAILS_REQUIRED } = require("../constants/disconnectionReasons");
 const { standardizeState } = require("../constants/states");
 const { sendTransactionEmail } = require("../services/sendEmail");
 const { canAccessCustomer } = require("../utils/access");
@@ -567,10 +568,19 @@ const getCustomersByEmp = asyncHandler(async (req, res, next) => {
 
 const disconnection = asyncHandler(async (req, res, next) => {
 
-  const { reason } = req.body;
-  if (!reason) {
-    return next(new AppError("Disconnection reason is required", 400));
+  // reasonCategory: one of DISCONNECTION_REASONS; details: optional notes (required for "Miscellaneous").
+  const reasonCategory = String(req.body.reasonCategory || "").trim();
+  const details = String(req.body.details || "").trim();
+  if (!DISCONNECTION_REASONS.includes(reasonCategory)) {
+    return next(new AppError(`Choose the reason for disconnection: ${DISCONNECTION_REASONS.join(", ")}`, 400));
   }
+  if (DETAILS_REQUIRED.includes(reasonCategory) && !details) {
+    return next(new AppError(`Describe the reason when choosing "${reasonCategory}"`, 400));
+  }
+  if (details.length > 1000) {
+    return next(new AppError("Disconnection details can be at most 1000 characters", 400));
+  }
+  const reason = details ? `${reasonCategory}: ${details}` : reasonCategory;
 
   const connection = await Connection.findById(req.params.id);
   if (!connection) {
@@ -590,7 +600,7 @@ const disconnection = asyncHandler(async (req, res, next) => {
   const finalDate = new Date();
   finalDate.setDate(today.getDate() + 30);
 
-  connection.terminationDetails = { reason, raiseDate: today, finalDate };
+  connection.terminationDetails = { reason, reasonCategory, raiseDate: today, finalDate };
   connection.status = "Notice Period";
   connection.history.push({
     action: "DISCONNECT_INITIATED",
@@ -604,6 +614,7 @@ const disconnection = asyncHandler(async (req, res, next) => {
   logger.info("Disconnection initiated", {
     connectionId: connection._id,
     opportunityId: connection.opportunityId,
+    reason: reasonCategory,
     by: req.user._id,
   });
 
@@ -738,6 +749,7 @@ const retention = asyncHandler(async (req, res, next) => {
     raiseDate: null,
     finalDate: null,
     reason: null,
+    reasonCategory: null,
   };
   connection.status = "Active";
   connection.history.push({
