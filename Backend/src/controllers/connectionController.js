@@ -1904,7 +1904,8 @@ const undoDisconnection = asyncHandler(async (req, res, next) => {
   connection.terminationDetails = {
     raiseDate: null,
     finalDate: null,
-    reason: ""
+    reason: "",
+    reasonCategory: null,
   };
 
   connection.status = "Active";

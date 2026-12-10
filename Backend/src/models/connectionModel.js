@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { DISCONNECTION_REASONS } = require("../constants/disconnectionReasons");
 const generateOpportunityId = require("../services/opportunityId.service");
 const { SignatureBoxSchema, EsignRequestSchema } = require("./esignRequest.schema");
 
@@ -77,6 +78,7 @@ const HistoryEntrySchema = new mongoose.Schema({
     raiseDate: { type: Date },
     finalDate: { type: Date },
     reason: { type: String, trim: true },
+    reasonCategory: { type: String },
   },
 });
 
@@ -277,6 +279,8 @@ const ConnectionSchema = new mongoose.Schema(
       raiseDate: { type: Date },
       finalDate: { type: Date },
       reason: { type: String, trim: true },
+      // One of DISCONNECTION_REASONS; reason holds "<category>: <details>" for display.
+      reasonCategory: { type: String, enum: [...DISCONNECTION_REASONS, null], default: undefined },
     },
 
     // --- THE TRACKER ---

@@ -13,19 +13,38 @@ const formatDate = (date) => {
   });
 };
 
+// Keep in step with Backend/src/constants/disconnectionReasons.js.
+const DISCONNECTION_REASONS = [
+  "Service issue",
+  "Better commercial from competition",
+  "Customer closed its business",
+  "Inter state shifting not allowed",
+  "Miscellaneous",
+];
+// Details are optional, except for "Miscellaneous" where they are the reason.
+const DETAILS_REQUIRED = ["Miscellaneous"];
+
 function Disconnect() {
   const { disconnection } = useCustomer();
   const navigate = useNavigate();
   const { cid, id } = useParams();
 
-  const [reason, setReason] = useState("");
+  const [reasonCategory, setReasonCategory] = useState("");
+  const [details, setDetails] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const detailsRequired = DETAILS_REQUIRED.includes(reasonCategory);
+  const canSubmit = Boolean(reasonCategory) && (!detailsRequired || details.trim());
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     
-    if (!reason.trim()) {
-      toast.error("Please provide a reason for disconnection.");
+    if (!reasonCategory) {
+      toast.error("Please choose the reason for disconnection.");
+      return;
+    }
+    if (detailsRequired && !details.trim()) {
+      toast.error("Please describe the reason for disconnection.");
       return;
     }
 
@@ -33,7 +52,7 @@ function Disconnect() {
     setIsSubmitting(true);
 
     try {
-      await disconnection(cid, { reason });
+      await disconnection(cid, { reasonCategory, details: details.trim() });
       toast.success("Disconnection request raised successfully.");
       navigate(`/customer/${id}`);
     } catch (err) {
@@ -100,17 +119,37 @@ function Disconnect() {
         </div>
 
         <div className="flex flex-col gap-2">
-          <label htmlFor="reason" className="text-sm font-semibold text-slate-700">
+          <label htmlFor="reasonCategory" className="text-sm font-semibold text-slate-700">
             Reason for Disconnection <span className="text-red-500">*</span>
           </label>
-          <textarea
-            name="reason"
-            id="reason"
+          <select
+            name="reasonCategory"
+            id="reasonCategory"
             required
-            placeholder="Please explain why the customer is disconnecting this service (e.g., Shifting office, better pricing elsewhere, business closed)..."
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            rows={4}
+            value={reasonCategory}
+            onChange={(e) => setReasonCategory(e.target.value)}
+            className={`w-full bg-white border border-slate-300 rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 transition-all shadow-sm ${reasonCategory ? "text-slate-700" : "text-slate-400"}`}
+          >
+            <option value="" disabled>Select a reason</option>
+            {DISCONNECTION_REASONS.map((option) => (
+              <option key={option} value={option} className="text-slate-700">{option}</option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <label htmlFor="details" className="text-sm font-semibold text-slate-700">
+            Details {detailsRequired ? <span className="text-red-500">*</span> : <span className="font-normal text-slate-400">(optional)</span>}
+          </label>
+          <textarea
+            name="details"
+            id="details"
+            required={detailsRequired}
+            maxLength={1000}
+            placeholder={detailsRequired ? "Describe why the customer is disconnecting this service..." : "Anything else to note about this disconnection..."}
+            value={details}
+            onChange={(e) => setDetails(e.target.value)}
+            rows={3}
             className="w-full bg-white border border-slate-300 rounded-xl p-4 text-slate-700 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 transition-all resize-none shadow-sm"
           ></textarea>
         </div>
@@ -118,9 +157,9 @@ function Disconnect() {
         <div className="pt-4 border-t border-slate-200">
           <button
             type="submit"
-            disabled={isSubmitting || !reason.trim()}
+            disabled={isSubmitting || !canSubmit}
             className={`w-full md:w-auto px-8 py-3.5 rounded-xl font-bold text-white shadow-md transition-all active:scale-[0.98] flex items-center justify-center gap-2 ${
-              isSubmitting || !reason.trim()
+              isSubmitting || !canSubmit
                 ? "bg-slate-300 cursor-not-allowed shadow-none text-slate-500"
                 : "bg-rose-600 hover:bg-rose-700 hover:shadow-lg"
             }`}
