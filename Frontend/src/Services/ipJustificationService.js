@@ -28,7 +28,7 @@ export const ipJustificationService = {
     const { data } = await api.post(`/ip-justification/${formId}/esign`, payload);
     return data;
   },
-  // Excel of customers' IP addresses (all customers for admin/owner, own customers for employees).
+  // Excel of all customers' IP addresses (admins only).
   exportIpAddresses: async () => {
     const response = await api.get("/ip-justification/export", { responseType: "blob" });
     const url = URL.createObjectURL(response.data);

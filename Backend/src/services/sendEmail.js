@@ -59,8 +59,9 @@ const buildHtmlTemplate = (htmlContent) => {
  * @param {string|Array}  to
  * @param {string|Array}  [cc]
  * @param {string|Array}  [bcc]
+ * @param {string}        [from]  sender address; also makes a mail Resend refuses throw (see below)
  */
-const sendViaEmailJS = async (subject, htmlContent, to, cc, bcc) => {
+const sendViaEmailJS = async (subject, htmlContent, to, cc, bcc, from) => {
   const missing = [];
   if (!subject) missing.push("subject");
   if (!htmlContent) missing.push("htmlContent");
@@ -70,9 +71,10 @@ const sendViaEmailJS = async (subject, htmlContent, to, cc, bcc) => {
     throw new AppError(`sendViaEmailJS missing required fields: ${missing.join(", ")}`, 400);
   }
 
+  // Several recipients go as a list: Resend refuses the whole mail when they are joined in one string.
   const normalizeEmail = (val) => {
-    if (!val) return undefined;
-    return Array.isArray(val) ? val.join(",") : val;
+    if (!val || val.length === 0) return undefined;
+    return Array.isArray(val) && val.length === 1 ? val[0] : val;
   };
 
   const toEmail = normalizeEmail(to);
@@ -97,13 +99,19 @@ const sendViaEmailJS = async (subject, htmlContent, to, cc, bcc) => {
 
     if (ccEmail) payload.cc = ccEmail;
     if (bccEmail) payload.bcc = bccEmail;
-    const response = await fetch("https://mailing-hxzo.onrender.com/api/send-email", {
+    // /send-email always sends from no-reply@ and answers "success" even when Resend refuses the mail.
+    // /batch-send-email takes a sender and reports refusals, so mail with its own sender goes there.
+    const { fromName, ...email } = payload;
+    const [route, body] = from
+      ? ["batch-send-email", { emails: [{ ...email, from: `${fromName} <${from}>` }] }]
+      : ["send-email", payload];
+    const response = await fetch(`https://mailing-hxzo.onrender.com/api/${route}`, {
       method: "POST",
       headers: {
         "Authorization": `Bearer ${RESEND_API_KEY}`,
         "Content-Type": "application/json"
       },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(body)
     });
     if (!response.ok) {
       const errorText = await response.text();
