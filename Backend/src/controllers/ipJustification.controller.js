@@ -338,13 +338,9 @@ const deleteIpJustificationForm = asyncHandler(async (req, res, next) => {
 
 // GET /api/ip-justification/export: Excel of customers' IP addresses from their IP justification forms.
 // Sheet "IP Addresses": one row per address / block / range, with its form and status. Sheet "By Customer":
-// totals per customer. Admins and owners get every customer; employees only the customers they manage.
+// totals per customer. Admins only.
 const exportIpAddresses = asyncHandler(async (req, res) => {
-  const filter = {};
-  if (req.user.role === ROLES.EMPLOYEE) {
-    filter.customer = { $in: await Customer.find({ managedBy: req.user._id }).distinct("_id") };
-  }
-  const forms = await IpJustificationForm.find(filter)
+  const forms = await IpJustificationForm.find()
     .select("formNumber customer status signedDocument esignRequests.status esignRequests.completedAt utilization createdAt createdBy")
     .populate("customer", "name")
     .populate("createdBy", "name")

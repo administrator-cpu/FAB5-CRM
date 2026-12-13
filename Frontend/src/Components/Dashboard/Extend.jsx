@@ -3,12 +3,15 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { MdMoreTime } from "react-icons/md";
 import { InputUnit } from "../Utils/InputUnit";
 import { useCustomer } from "../../Context/CustomerContext";
+import { useAuth } from "../../Context/AuthContext";
 import { useConnection } from "../../Context/ConnectionContext";
 
 function Extend({ info }) {
   const { id, cid } = useParams();
   const navigate = useNavigate();
   const { extension, getCustomerById } = useCustomer();
+  const { user } = useAuth();
+  const [saving, setSaving] = useState(false);
   const {
     getConnectionById,
     singleConnectionData,
@@ -32,9 +35,12 @@ function Extend({ info }) {
   const fixedDate = futureDate.toISOString().split('T')[0];
 
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    extension(cid, { newDate: fixedDate });
+    setSaving(true);
+    const result = await extension(cid, { newDate: fixedDate });
+    setSaving(false);
+    if (!result) return;
     navigate(`/customer/${id}`);
     getCustomerById(id);
   };
@@ -67,8 +73,8 @@ function Extend({ info }) {
               >
                 Cancel
               </Link>
-              <button type="submit" className="px-5 rounded-md p-1 border bg-blue-600 text-white border-blue-400 hover:bg-blue-800">
-                Confirm Extension
+              <button type="submit" disabled={saving} className="disabled:opacity-50 px-5 rounded-md p-1 border bg-blue-600 text-white border-blue-400 hover:bg-blue-800">
+                {user?.role === "admin" ? "Confirm Extension" : "Send for Admin Approval"}
               </button>
             </div>
           </form>

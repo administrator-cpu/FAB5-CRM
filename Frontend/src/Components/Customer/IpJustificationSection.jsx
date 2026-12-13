@@ -4,6 +4,7 @@ import { FileDown, ExternalLink, CheckCircle2, Clock, Pencil, Send, Upload, Plus
 import toast from "react-hot-toast";
 import { handleRequest } from "../../Services/handleRequest";
 import { ipJustificationService } from "../../Services/ipJustificationService";
+import ConfirmDialog from "../Utils/ConfirmDialog";
 import { EsignStatusNote, EsignSignerForm } from "../Connection/EsignPanel";
 
 // Customer IP Address Justification Forms on the customer page: unsigned and signed copies, eSign through
@@ -25,15 +26,16 @@ const FormCard = ({ form, customer, canManage, onChanged }) => {
   const [file, setFile] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const signed = form.status === "Signed";
   // A draft can be deleted; once sent for eSign or signed it stays as a record.
   const canDelete = canManage && !signed && !form.signedDocument?.url && !(form.esignRequests || []).length;
 
   const handleDelete = async () => {
-    if (!window.confirm(`Delete form ${form.formNumber}? This can't be undone.`)) return;
     setDeleting(true);
     const result = await handleRequest(() => ipJustificationService.remove(form._id), "Form deleted");
     setDeleting(false);
+    setConfirmDelete(false);
     if (result) onChanged();
   };
 
@@ -100,11 +102,17 @@ const FormCard = ({ form, customer, canManage, onChanged }) => {
           </Link>
         )}
         {canDelete && (
-          <button type="button" onClick={handleDelete} disabled={deleting}
+          <button type="button" onClick={() => setConfirmDelete(true)}
             title="Delete this form (only possible until it is sent for eSign)"
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-600 bg-white border border-red-200 hover:bg-red-50 disabled:opacity-60 rounded">
-            <Trash2 size={14} /> {deleting ? "Deleting…" : "Delete"}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-600 bg-white border border-red-200 hover:bg-red-50 rounded">
+            <Trash2 size={14} /> Delete
           </button>
+        )}
+        {confirmDelete && (
+          <ConfirmDialog icon={<Trash2 size={22} />} tone="danger" title={`Delete form ${form.formNumber}?`} confirmLabel="Delete" busyLabel="Deleting…"
+            busy={deleting} onClose={() => setConfirmDelete(false)} onConfirm={handleDelete}>
+            The form and its PDF are removed. This can't be undone.
+          </ConfirmDialog>
         )}
       </div>
 

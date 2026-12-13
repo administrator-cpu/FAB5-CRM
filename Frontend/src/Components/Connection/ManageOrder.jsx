@@ -31,7 +31,7 @@ function ManageOrder() {
   const data = singleConnectionData;
 
   const { user } = useAuth();
-  const { cid } = useParams();
+  const { cid, id } = useParams();
 
 useEffect(() => {
     if (cid) getConnectionById(cid);
@@ -66,6 +66,23 @@ useEffect(() => {
             className="flex items-center gap-2 bg-slate-800 hover:bg-slate-900 text-white px-6 py-3 rounded-xl font-bold transition-all active:scale-95"
           >
             <ArrowLeft size={18} /> Return to Dashboard
+          </Link>
+        </div>
+      </section>
+    );
+  }
+
+  // Nothing else can be changed while a termination, extension or retention is with the admin.
+  const pendingRequest = (data.churnRequests || []).find((request) => request.status === "Pending");
+  if (pendingRequest) {
+    return (
+      <section className="flex justify-center items-center h-[60vh] p-4">
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-8 w-full flex flex-col items-center text-center">
+          <CalendarClock size={32} className="text-amber-500 mb-4" />
+          <h2 className="text-2xl font-bold text-slate-800 mb-2">{pendingRequest.type} waiting for admin approval</h2>
+          <p className="text-slate-500 mb-6">You can manage this connection again once an admin approves or rejects the request.</p>
+          <Link to={`/customer/${id}/connection/${cid}/history`} className="flex items-center gap-2 bg-slate-800 hover:bg-slate-900 text-white px-6 py-3 rounded-xl font-bold">
+            <ArrowLeft size={18} /> Back to connection
           </Link>
         </div>
       </section>

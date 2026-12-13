@@ -10,7 +10,7 @@ function DashboardHeader() {
   const [now, setNow] = useState(new Date());
   const [exporting, setExporting] = useState(false);
 
-  // Excel of customers' IP addresses, from their IP Address Justification Forms.
+  // Admins only: Excel of customers' IP addresses, from their IP Address Justification Forms.
   const exportIps = async () => {
     setExporting(true);
     try {
@@ -38,7 +38,7 @@ function DashboardHeader() {
       </div>
 
       <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 18, flex: "0 0 auto" }}>
-        {["admin", "owner", "employee"].includes(user?.role) && (
+        {user?.role === "admin" && (
           <button type="button" onClick={exportIps} disabled={exporting} title="Download customers' IP addresses (Excel)"
             style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 12, border: "1px solid #ddd8f0",
               background: "#fff", color: "#4f46e5", fontSize: 13, fontWeight: 600, cursor: exporting ? "wait" : "pointer" }}>

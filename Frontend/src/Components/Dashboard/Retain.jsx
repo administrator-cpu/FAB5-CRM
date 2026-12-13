@@ -1,14 +1,20 @@
-import React from 'react'
+import React, { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { PiRepeatFill } from "react-icons/pi";
 import { useCustomer } from '../../Context/CustomerContext';
+import { useAuth } from '../../Context/AuthContext';
 
 function Retain({info}) {
   const {cid,id}=useParams()
   const navigate=useNavigate()
   const {retention,getCustomerById}=useCustomer()
-  const retain=()=>{
-    retention(cid)
+  const {user}=useAuth()
+  const [saving,setSaving]=useState(false)
+  const retain=async()=>{
+    setSaving(true)
+    const result=await retention(cid)
+    setSaving(false)
+    if(!result) return
     getCustomerById(id)
     navigate(`/customer/${id}`)
   }
@@ -23,7 +29,7 @@ function Retain({info}) {
        </div>
        <div className="w-full flex gap-2 justify-end py-3">
         <Link to={`/customer/${id}`} className='px-5 rounded-md p-1 border border-zinc-400'>Cancel</Link>
-        <button type="button" onClick={()=>retain()} className='px-5 rounded-md p-1 border bg-green-600 text-white border-green-400'>Retain</button>
+        <button type="button" onClick={retain} disabled={saving} className='disabled:opacity-50 px-5 rounded-md p-1 border bg-green-600 text-white border-green-400'>{user?.role === 'admin' ? 'Retain' : 'Send for Admin Approval'}</button>
        </div>
 
 

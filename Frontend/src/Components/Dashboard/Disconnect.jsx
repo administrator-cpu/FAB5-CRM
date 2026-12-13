@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { useCustomer } from "../../Context/CustomerContext";
+import { useAuth } from "../../Context/AuthContext";
 import { useNavigate, useParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import { PowerOff, CalendarClock, AlertTriangle } from "lucide-react";
@@ -26,6 +27,8 @@ const DETAILS_REQUIRED = ["Miscellaneous"];
 
 function Disconnect() {
   const { disconnection } = useCustomer();
+  const { user } = useAuth();
+  const needsApproval = user?.role !== "admin";
   const navigate = useNavigate();
   const { cid, id } = useParams();
 
@@ -51,15 +54,9 @@ function Disconnect() {
     if (isSubmitting) return;
     setIsSubmitting(true);
 
-    try {
-      await disconnection(cid, { reasonCategory, details: details.trim() });
-      toast.success("Disconnection request raised successfully.");
-      navigate(`/customer/${id}`);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setIsSubmitting(false);
-    }
+    const result = await disconnection(cid, { reasonCategory, details: details.trim() });
+    setIsSubmitting(false);
+    if (result) navigate(`/customer/${id}`);
   };
 
   const today = new Date();
@@ -86,9 +83,9 @@ function Disconnect() {
         <div className="bg-amber-50 border-l-4 border-amber-500 p-4 rounded-r-xl flex gap-3 shadow-sm">
           <AlertTriangle className="text-amber-600 shrink-0 mt-0.5" size={20} />
           <div>
-            <h4 className="text-amber-800 font-bold text-sm">Notice Period Initiated</h4>
+            <h4 className="text-amber-800 font-bold text-sm">{needsApproval ? "Needs Admin Approval" : "Notice Period Initiated"}</h4>
             <p className="text-amber-700 text-xs mt-1 leading-relaxed">
-              Once submitted, billing will continue for 30 days until the final disconnection date. The customer must clear all pending dues before final termination.
+              {needsApproval ? "The 30-day notice period starts when an admin approves this request" : "Once submitted, the 30-day notice period starts"}. Billing continues until the final disconnection date. The customer must clear all pending dues before final termination.
             </p>
           </div>
         </div>
@@ -113,7 +110,7 @@ function Disconnect() {
             <div className="z-10">
               <p className="text-xs font-bold text-rose-500 uppercase tracking-wider">Final Disconnection</p>
               <p className="text-xl font-extrabold text-rose-700 mt-1">{formatDate(lastDate)}</p>
-              <p className="text-xs text-rose-500 mt-1 font-medium">30 days from today</p>
+              <p className="text-xs text-rose-500 mt-1 font-medium">{needsApproval ? "If approved today" : "30 days from today"}</p>
             </div>
           </div>
         </div>
@@ -164,7 +161,7 @@ function Disconnect() {
                 : "bg-rose-600 hover:bg-rose-700 hover:shadow-lg"
             }`}
           >
-            {isSubmitting ? "Processing Request..." : "Confirm & Raise Disconnection"}
+            {isSubmitting ? "Processing Request..." : needsApproval ? "Send for Admin Approval" : "Confirm & Raise Disconnection"}
           </button>
         </div>
 
