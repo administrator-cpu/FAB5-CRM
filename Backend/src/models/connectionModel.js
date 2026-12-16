@@ -82,30 +82,24 @@ const HistoryEntrySchema = new mongoose.Schema({
   },
 });
 
-// A termination, extension or retention asked for on this connection. It changes nothing until an admin
-// approves it. vendorMail is the outcome of the mail sent to the telco after approval.
-const ChurnRequestSchema = new mongoose.Schema({
+// 3. THE MAIN CONNECTION SCHEMA
+// A mail to the telco (Airtel) about a termination, extension or retention on this connection. The change
+// itself is already made; the mail waits until an admin sends it or decides not to.
+const VendorMailSchema = new mongoose.Schema({
   type: { type: String, enum: ["Termination", "Extension", "Retention"], required: true },
-  status: { type: String, enum: ["Pending", "Approved", "Rejected", "Expired"], default: "Pending" },
-  reason: { type: String, trim: true },
   reasonCategory: { type: String },
-  newDate: { type: Date },
-  requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
-  requestedAt: { type: Date, default: Date.now },
+  status: { type: String, enum: ["Pending", "Sending", "Sent", "Failed", "Declined"], default: "Pending" },
+  raisedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+  raisedAt: { type: Date, default: Date.now },
   decidedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
   decidedAt: { type: Date },
-  rejectionReason: { type: String, trim: true, maxlength: 500 },
-  vendorMail: {
-    status: { type: String, enum: ["Sending", "Sent", "Failed", "Skipped"] },
-    to: { type: [String], default: undefined },
-    cc: { type: [String], default: undefined },
-    attemptedAt: { type: Date },
-    sentAt: { type: Date },
-    error: { type: String },
-  },
+  attemptedAt: { type: Date },
+  sentAt: { type: Date },
+  to: { type: [String], default: undefined },
+  cc: { type: [String], default: undefined },
+  error: { type: String },
 });
 
-// 3. THE MAIN CONNECTION SCHEMA
 const ConnectionSchema = new mongoose.Schema(
   {
     opportunityId: {
@@ -306,11 +300,11 @@ const ConnectionSchema = new mongoose.Schema(
       reasonCategory: { type: String, enum: [...DISCONNECTION_REASONS, null], default: undefined },
     },
 
-    // Termination / extension / retention requests and their admin decisions, newest last.
-    churnRequests: [ChurnRequestSchema],
-
     // --- THE TRACKER ---
     history: [HistoryEntrySchema],
+
+    // Vendor mails for terminations, extensions and retentions, oldest first.
+    vendorMails: [VendorMailSchema],
   },
   { timestamps: true },
 );
@@ -323,11 +317,11 @@ ConnectionSchema.index(
 ConnectionSchema.index({ customer: 1 });
 ConnectionSchema.index({ bulkBatch: 1 }, { partialFilterExpression: { bulkBatch: { $type: "objectId" } } });
 ConnectionSchema.index({ status: 1 });
+ConnectionSchema.index({ "vendorMails.status": 1 });
 ConnectionSchema.index({ createdBy: 1 });
 // DIVSign's callback finds the connection by the documentId it returned when we sent the PDF.
 ConnectionSchema.index({ "esignRequests.documentId": 1 }, { sparse: true });
 ConnectionSchema.index({ createdAt: -1 });
-ConnectionSchema.index({ "churnRequests.status": 1 });
 // Incremental sync (Ledgerly) pages by (updatedAt, _id).
 ConnectionSchema.index({ updatedAt: 1, _id: 1 });
 

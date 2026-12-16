@@ -6,7 +6,7 @@ import { useAuth } from "../../Context/AuthContext";
 import QuickActions from "./QuickActions";
 import SigningDocuments from "./SigningDocuments";
 import RmacdForms from "./RmacdForms";
-import ChurnRequests from "./ChurnRequests";
+import VendorMails from "./VendorMails";
 import NetworkTopology from "./NetworkTopology";
 import TelcoCircuitIdRow from "./TelcoCircuitIdRow";
 import { X, Trash2, AlertTriangle } from "lucide-react"; // Added Trash2 and AlertTriangle
@@ -405,7 +405,7 @@ function OpportunityDetails() {
           </div>
         )}
 
-        <ChurnRequests connection={data} isAdmin={user?.role === "admin"} onChanged={() => getConnectionById(cid)} />
+        <VendorMails connection={data} isAdmin={user?.role === "admin"} onChanged={() => getConnectionById(cid)} />
 
         {/* NETWORK TOPOLOGY */}
         <NetworkTopology connection={data} isAdmin={user?.role === "admin"} onSaved={() => getConnectionById(cid)} />

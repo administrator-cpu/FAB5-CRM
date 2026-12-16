@@ -23,7 +23,7 @@ const integrationRoutes = require("./routes/integration.routes");
 const dashboardRoutes = require("./routes/dashboard.routes");
 const InternalRoutes = require("./routes/internalBi.routes");
 const salesTargetRoutes = require("./routes/salesTarget.routes");
-const churnRequestRoutes = require("./routes/churnRequest.routes");
+const vendorMailRoutes = require("./routes/vendorMail.routes");
 const esignWebhookRoutes = require("./routes/esignWebhook.routes");
 const ipJustificationRoutes = require("./routes/ipJustification.routes");
 
@@ -168,7 +168,7 @@ app.use("/api/users", userRoutes);
 app.use("/api/bulk-connections", bulkConnectionRoutes);
 app.use("/api/connection", connectionRoutes);
 app.use("/api/customers", customerRoutes);
-app.use("/api/churn-requests", churnRequestRoutes);
+app.use("/api/vendor-mails", vendorMailRoutes);
 app.use("/api/crm", integrationRoutes);
 app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/internal", InternalRoutes);
