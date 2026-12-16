@@ -7,7 +7,7 @@ import FlowNav from "./FlowNav";
 import RevenueBanner from "./RevenueBanner";
 import { useDashboardAnalytics } from "../ReportsDashboard/useDashboardAnalytics";
 import { excludeTestData } from "../ReportsDashboard/drishtiData";
-import PendingChurnRequests from "./PendingChurnRequests";
+import PendingVendorMails from "./PendingVendorMails";
 import DashboardHeader from "../Navigation/DashboardHeader";
 
 const ACCENT = "#6c5ce7";
@@ -85,7 +85,7 @@ function Overview() {
       <DashboardHeader/>
      {(isEmployee||isAdmin)&& <RevenueBanner revenue={growthAnalytics} revenuePerMb={revenuePerMb} pending={revenueLoading} revenuePerMbLabel={isEmployee ? "Your Avg Revenue per Mbps" : "Avg Revenue per Mbps"} storageKey={`fab5.revenueBanner.${user?.email || "me"}`}/>}
 
-      {isAdmin && <PendingChurnRequests />}
+      {isAdmin && <PendingVendorMails />}
 
       {privileged && <FlowNav />}
 

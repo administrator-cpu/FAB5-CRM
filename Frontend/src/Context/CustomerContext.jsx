@@ -58,12 +58,16 @@ export const CustomerProvider = ({ children }) => {
   }, [getDashboardData]);
 
   const retention = useCallback(async (id) => {
-    return await handleRequest(
-      () => customerService.retention(id),
-      "Retention Successful",
-      () => getDashboardData()
-    );
-  }, [getDashboardData]);
+    const tid = toast.loading("loading...");
+    try {
+      await customerService.retention(id);
+      toast.success("Done", { id: tid });
+      getDashboardData()
+
+    } catch (err) {
+      toast.error("Server error", { id: tid });
+    }
+  }, []);
 
   const redisconnection = async (id, e) => {
     try {

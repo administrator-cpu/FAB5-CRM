@@ -95,9 +95,6 @@ const ConnectionList = ({ connections }) => {
                   <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider border ${getStatusBadge(conn.status)}`}>
                     {conn.status=="Generation"?"Implementation":conn.status}
                   </span>
-                  {(conn.churnRequests || []).filter((request) => request.status === "Pending").map((request) => (
-                    <p key={request._id} className="mt-1 text-[11px] font-medium text-amber-700">{request.type} awaiting approval</p>
-                  ))}
                 </td>
                 
                 {/* Actions Column */}

@@ -23,7 +23,6 @@ const AppError = require("../utils/AppError");
 const logger = require("../utils/logger");
 const ROLES = require("../constants/roles");
 const ioHelper = require("../utils/ioHelper.js");
-const { assertNoPendingChurn } = require("../services/churn.service");
 const { STORAGE_DRIVERS, resolveLocalPath } = require("../config/storage");
 const { canAccessConnection, withoutProviderCost } = require("../utils/access");
 
@@ -244,7 +243,7 @@ const getConnectionById = asyncHandler(async (req, res, next) => {
     .populate("approvedBy", "name email role")
     .populate("activatedBy", "name email role")
     .populate("history.performedBy", "name email role")
-    .populate("churnRequests.requestedBy churnRequests.decidedBy", "name");
+    .populate("vendorMails.raisedBy vendorMails.decidedBy", "name");
 
   if (!connection) return next(new AppError("Connection not found", 404));
   if (!(await canAccessConnection(req.user, connection))) {
@@ -772,7 +771,6 @@ const editConnection = asyncHandler(async (req, res, next) => {
   if (connection.status !== "Active") {
     return next(new AppError("Can only edit active connections", 400));
   }
-  assertNoPendingChurn(connection);
 
   const customer = await Customer.findById(connection.customer);
   if (req.user.role === ROLES.EMPLOYEE && !customer?.managedBy.equals(req.user._id)) {
@@ -1131,7 +1129,6 @@ const shiftConnection = asyncHandler(async (req, res, next) => {
   if (connection.status !== "Active") {
     return next(new AppError("Cannot only shift an Active connections", 400));
   }
-  assertNoPendingChurn(connection);
 
   const customer = await Customer.findById(connection.customer);
   if (req.user.role === ROLES.EMPLOYEE && !customer?.managedBy.equals(req.user._id)) {
@@ -1248,7 +1245,6 @@ const addIp = asyncHandler(async (req, res, next) => {
   if (connection.status !== "Active") {
     return next(new AppError("Can only add IPs to Active connections", 400));
   }
-  assertNoPendingChurn(connection);
 
   if (req.user.role === ROLES.EMPLOYEE) {
     const customer = await Customer.findById(connection.customer);

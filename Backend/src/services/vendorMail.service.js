@@ -1,4 +1,5 @@
-// Mail to the telco vendor (Airtel) once an admin approves a termination, retention or extension.
+// Mail to the telco vendor (Airtel) about a termination, retention or extension. Queued on the connection
+// when the change is made; sent only when an admin chooses to.
 // Recipients come from the environment, each a comma-separated list:
 //   VENDOR_EMAIL_TO=someone@vendor.com
 //   VENDOR_EMAIL_CC=a@vendor.com,b@vendor.com,helpdesk@example.com
@@ -49,7 +50,7 @@ const buildVendorMail = (type, { lsi, reason }) => {
 };
 
 // Who the mail for this connection goes to, or why there is none: { status: "Ready", lsi, to, cc },
-// { status: "Skipped", error } or { status: "Failed", error }. Also shown to the admin before approving.
+// { status: "Skipped", error } or { status: "Failed", error }. Also shown to the admin before sending.
 const planVendorMail = (connection) => {
   const provider = connection.technicalDetails?.telcoProvider;
   if (provider !== VENDOR_PROVIDER) {
@@ -67,7 +68,13 @@ const planVendorMail = (connection) => {
   }
 };
 
-// Never throws: returns the outcome to keep on the request, so a mail problem doesn't undo the approval.
+// Adds a Pending vendor mail to the connection (saved with it) when its provider is the vendor.
+const queueVendorMail = (connection, type, user, reasonCategory) => {
+  if (connection.technicalDetails?.telcoProvider !== VENDOR_PROVIDER) return;
+  connection.vendorMails.push({ type, reasonCategory, raisedBy: user._id });
+};
+
+// Never throws: returns the outcome to keep on the mail.
 const sendVendorMail = async (connection, request) => {
   const attemptedAt = new Date();
   const { lsi, to, cc, ...plan } = planVendorMail(connection);
@@ -81,4 +88,4 @@ const sendVendorMail = async (connection, request) => {
   }
 };
 
-module.exports = { planVendorMail, sendVendorMail };
+module.exports = { planVendorMail, queueVendorMail, sendVendorMail };

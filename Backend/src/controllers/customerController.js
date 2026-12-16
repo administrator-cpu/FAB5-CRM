@@ -7,7 +7,10 @@ const asyncHandler = require("../utils/asyncHandler");
 const AppError = require("../utils/AppError");
 const logger = require("../utils/logger");
 const ROLES = require("../constants/roles");
+const { DISCONNECTION_REASONS, DETAILS_REQUIRED } = require("../constants/disconnectionReasons");
 const { standardizeState } = require("../constants/states");
+const { sendTransactionEmail } = require("../services/sendEmail");
+const { queueVendorMail } = require("../services/vendorMail.service");
 const { canAccessCustomer } = require("../utils/access");
 const { escapeRegex } = require("../utils/security");
 
@@ -24,6 +27,19 @@ const findManagedCustomer = async (req, next, customerId) => {
   }
   return customer;
 };
+
+// Longest single notice-period extension (the app offers 30 days; one spare day covers time zones).
+const MAX_EXTENSION_DAYS = 31;
+
+const buildHistorySnapshot = (connection) => ({
+  serviceType: connection.serviceType,
+  bandwidth: connection.bandwidth,
+  telecoCircuitId: connection.telecoCircuitId || undefined,
+  technicalDetails: connection.technicalDetails,
+  commercials: connection.commercials,
+  ips: connection.ips,
+  terminationDetails: connection.terminationDetails || {},
+});
 
 const createCustomer = asyncHandler(async (req, res, next) => {
   let { customerType, name, email, mobile, person, billingProfiles } = req.body;
@@ -551,6 +567,227 @@ const getCustomersByEmp = asyncHandler(async (req, res, next) => {
   });
 });
 
+const disconnection = asyncHandler(async (req, res, next) => {
+
+  // reasonCategory: one of DISCONNECTION_REASONS; details: optional notes (required for "Miscellaneous").
+  const reasonCategory = String(req.body.reasonCategory || "").trim();
+  const details = String(req.body.details || "").trim();
+  if (!DISCONNECTION_REASONS.includes(reasonCategory)) {
+    return next(new AppError(`Choose the reason for disconnection: ${DISCONNECTION_REASONS.join(", ")}`, 400));
+  }
+  if (DETAILS_REQUIRED.includes(reasonCategory) && !details) {
+    return next(new AppError(`Describe the reason when choosing "${reasonCategory}"`, 400));
+  }
+  if (details.length > 1000) {
+    return next(new AppError("Disconnection details can be at most 1000 characters", 400));
+  }
+  const reason = details ? `${reasonCategory}: ${details}` : reasonCategory;
+
+  const connection = await Connection.findById(req.params.id);
+  if (!connection) {
+    return next(new AppError("Connection not found", 404));
+  }
+  if (req.user.role === ROLES.EMPLOYEE) {
+    const customer = await Customer.findById(connection.customer);
+    if (!customer?.managedBy.equals(req.user._id)) {
+      return next(new AppError("You can only disconnect your own customers", 403));
+    }
+  }
+  if (connection.status !== "Active") {
+    return next(new AppError(`Cannot disconnect a connection with status: ${connection.status}`, 400));
+  }
+
+  const today = new Date();
+  const finalDate = new Date();
+  finalDate.setDate(today.getDate() + 30);
+
+  connection.terminationDetails = { reason, reasonCategory, raiseDate: today, finalDate };
+  connection.status = "Notice Period";
+  connection.history.push({
+    action: "DISCONNECT_INITIATED",
+    performedBy: req.user._id,
+    note: reason,
+    ...buildHistorySnapshot(connection),
+  });
+
+  queueVendorMail(connection, "Termination", req.user, reasonCategory);
+  const savedConnection = await connection.save();
+
+  logger.info("Disconnection initiated", {
+    connectionId: connection._id,
+    opportunityId: connection.opportunityId,
+    reason: reasonCategory,
+    by: req.user._id,
+  });
+
+  try {
+    const populated = await Connection.findById(connection._id).populate("createdBy", "name email");
+    await sendTransactionEmail("DISCONNECTION", populated, req.user);
+  } catch (err) {
+    logger.error("Failed to send disconnection email", {
+      opportunityId: connection.opportunityId,
+      error: err.message,
+    });
+  }
+
+  res.status(200).json({
+    success: true,
+    message: "Disconnection initiated successfully",
+    connection: savedConnection,
+  });
+
+});
+
+const extension = asyncHandler(async (req, res, next) => {
+
+  const { newDate } = req.body;
+  if (!newDate) {
+    return next(new AppError("New extension date is required", 400));
+  }
+
+  const parsedNewDate = new Date(newDate);
+  if (isNaN(parsedNewDate) || parsedNewDate <= new Date()) {
+    return next(new AppError("Extension date must be a valid future date", 400));
+  }
+
+  const connection = await Connection.findById(req.params.id);
+  if (!connection) {
+    return next(new AppError("Connection not found", 404));
+  }
+  if (connection.status !== "Notice Period") {
+    return next(new AppError(`Can only extend connections in Notice Period`, 400));
+  }
+
+  // Each extension moves the disconnection date by at most MAX_EXTENSION_DAYS.
+  const currentFinalDate = new Date(connection.terminationDetails?.finalDate);
+  const extendFrom = Math.max(isNaN(currentFinalDate) ? 0 : currentFinalDate.getTime(), Date.now());
+  if (parsedNewDate.getTime() > extendFrom + MAX_EXTENSION_DAYS * 24 * 60 * 60 * 1000) {
+    return next(new AppError(`An extension can move the disconnection date by at most ${MAX_EXTENSION_DAYS} days`, 400));
+  }
+
+  if (req.user.role === ROLES.EMPLOYEE) {
+    const customer = await Customer.findById(connection.customer);
+    if (!customer?.managedBy.equals(req.user._id)) {
+      return next(new AppError("You can only extend your own customers", 403));
+    }
+  }
+
+  let extensionCount = 0;
+  for (let i = connection.history.length - 1; i >= 0; i--) {
+    const action = connection.history[i].action;
+
+    if (action === "EXTENDED") {
+      extensionCount++;
+    } else if (["DISCONNECT_INITIATED", "ACTIVATED", "RETAINED"].includes(action)) {
+      break;
+    }
+  }
+
+  if (extensionCount >= 2) {
+    return next(new AppError("Client Policy: A connection can only be extended a maximum of 2 times during a notice period.", 403));
+  }
+
+  const previousDisconnectionDate = connection.terminationDetails?.finalDate;
+  connection.terminationDetails.raiseDate = new Date();
+  connection.terminationDetails.finalDate = parsedNewDate;
+  connection.history.push({
+    action: "EXTENDED",
+    performedBy: req.user._id,
+    note: `Extended to ${parsedNewDate.toISOString().split("T")[0]}`,
+    ...buildHistorySnapshot(connection),
+  });
+
+  queueVendorMail(connection, "Extension", req.user);
+  const savedConnection = await connection.save();
+
+  logger.info("Connection extended", {
+    connectionId: connection._id,
+    opportunityId: connection.opportunityId,
+    newDate: parsedNewDate,
+    by: req.user._id,
+  });
+
+  try {
+    const populated = await Connection.findById(connection._id).populate("createdBy", "name email");
+    await sendTransactionEmail("EXTENSION", {
+      opportunityId: populated.opportunityId,
+      previousDisconnectionDate: previousDisconnectionDate
+        ? previousDisconnectionDate.toISOString().split("T")[0]
+        : "N/A",
+      disconnectionDate: parsedNewDate.toISOString().split("T")[0],
+      createdBy: populated.createdBy,
+    }, req.user);
+  } catch (error) {
+    logger.error("Failed to send EXTENSION email", {
+      opportunityId: connection.opportunityId,
+      error: error.message,
+    });
+  }
+
+  res.status(200).json({
+    success: true,
+    message: `Extended successfully. (Extension ${extensionCount + 1} of 2 used)`,
+    connection: savedConnection,
+  });
+});
+
+const retention = asyncHandler(async (req, res, next) => {
+
+  const connection = await Connection.findById(req.params.id);
+  if (!connection) {
+    return next(new AppError("Connection not found", 404));
+  }
+  if (connection.status !== "Notice Period") {
+    return next(new AppError(`Can only retain connections in Notice Period`, 400));
+  }
+
+  if (req.user.role === ROLES.EMPLOYEE) {
+    const customer = await Customer.findById(connection.customer);
+    if (!customer?.managedBy.equals(req.user._id)) {
+      return next(new AppError("You can only retain your own customers", 403));
+    }
+  }
+
+  connection.terminationDetails = {
+    raiseDate: null,
+    finalDate: null,
+    reason: null,
+    reasonCategory: null,
+  };
+  connection.status = "Active";
+  connection.history.push({
+    action: "RETAINED",
+    performedBy: req.user._id,
+    note: "Disconnection cancelled — connection retained",
+    ...buildHistorySnapshot(connection),
+  });
+
+  queueVendorMail(connection, "Retention", req.user);
+  const savedConnection = await connection.save();
+
+  logger.info("Connection retained", {
+    connectionId: connection._id,
+    opportunityId: connection.opportunityId,
+    by: req.user._id,
+  });
+
+  try {
+    const populated = await Connection.findById(connection._id).populate("createdBy", "name email");
+    await sendTransactionEmail("RETENTION", populated, req.user);
+  } catch (err) {
+    logger.error("Failed to send RETENTION email", {
+      opportunityId: connection.opportunityId,
+      error: err.message,
+    });
+  }
+
+  res.status(200).json({
+    success: true,
+    message: "Customer successfully retained! Disconnection cancelled.",
+    connection: savedConnection,
+  });
+});
+
 const addBillingProfile = asyncHandler(async (req, res, next) => {
   const { customerId } = req.params;
   const { label, gstNumber, address } = req.body;
@@ -659,9 +896,12 @@ const removeBillingProfile = asyncHandler(async (req, res, next) => {
 });
 
 module.exports = {
+  disconnection,
   getAllCustomers,
   getCustomersById,
   getCustomersByEmp,
+  extension,
+  retention,
   createCustomer,
   previewBulkCustomers,
   commitBulkCustomers,

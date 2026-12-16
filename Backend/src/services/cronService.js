@@ -141,10 +141,6 @@ const startAutoTerminationJob = () => {
             serviceType: connection.serviceType,
             bandwidth: connection.bandwidth
           });
-          // An extension or retention nobody decided in time can no longer be approved.
-          connection.churnRequests.forEach((request) => {
-            if (request.status === "Pending") request.status = "Expired";
-          });
 
           await connection.save();
 
