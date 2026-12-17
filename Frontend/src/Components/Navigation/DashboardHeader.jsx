@@ -39,7 +39,7 @@ function DashboardHeader() {
       </div>
 
       <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 18, flex: "0 0 auto" }}>
-        {user?.role === "admin" && (
+        {(user?.role === "admin" || user?.canSendMaintenanceMail) && (
           <Link to="/maintenance-mail" title="Mail customers about a planned maintenance"
             style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 12, border: "1px solid #ddd8f0",
               background: "#fff", color: "#4f46e5", fontSize: 13, fontWeight: 600 }}>

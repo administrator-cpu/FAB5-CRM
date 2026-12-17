@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useBlocker, useNavigate } from "react-router-dom";
 import { useAuth } from "../../Context/AuthContext";
-import { ArrowLeft, CheckCircle2, Loader2, LogOut, Search, Send, XCircle } from "lucide-react";
+import { ArrowLeft, CheckCircle2, History, KeyRound, PenLine, Loader2, LogOut, Search, Send, XCircle } from "lucide-react";
 import { handleRequest } from "../../Services/handleRequest";
 import { maintenanceMailService } from "../../Services/maintenanceMailService";
 import ConfirmDialog from "../Utils/ConfirmDialog";
+import MaintenanceMailHistory from "./MaintenanceMailHistory";
+import MaintenanceMailAccess from "./MaintenanceMailAccess";
 
 // Planned-maintenance mail: paste the telco LSIs the vendor says are affected, see whose circuits they are,
 // fill in the maintenance details, and send every customer their own mail. The sheet on the right is the
@@ -54,7 +56,7 @@ const groupByCustomer = (results) => {
   return [...groups.values()];
 };
 
-function MaintenanceMail() {
+function MaintenanceMail({ isAdmin }) {
   const [lsiText, setLsiText] = useState("");
   const [results, setResults] = useState(null);
   const [selected, setSelected] = useState(new Set());
@@ -67,6 +69,8 @@ function MaintenanceMail() {
   const [confirming, setConfirming] = useState(false);
   const [sending, setSending] = useState(false);
   const [outcome, setOutcome] = useState(null);
+  const [view, setView] = useState("compose"); // "compose" | "history"
+  const [managingAccess, setManagingAccess] = useState(false);
   const latest = useRef(0);
   const navigate = useNavigate();
   // What the form held when it was last sent; anything typed since then is unsaved.
@@ -155,17 +159,39 @@ function MaintenanceMail() {
 
   return (
     <div className="h-screen min-w-0 flex-1 overflow-y-auto bg-[#f6f3fd] px-5 pb-10 pt-6 lg:px-8">
-      <header className="max-w-[68ch]">
+      <header>
         <button type="button" onClick={() => navigate("/dashboard")}
           className={`-ml-2 mb-2 inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[13px] font-medium text-[#6b6785] transition hover:bg-[#ece7fb] hover:text-[#1a1b21] ${focusRing}`}>
           <ArrowLeft size={15} /> Dashboard
         </button>
-        <h1 className="text-[22px] font-semibold leading-tight text-[#1a1b21]">Planned maintenance mail</h1>
-        <p className="mt-1.5 text-[14px] leading-relaxed text-[#6b6785]">
-          Tell customers which of their circuits a vendor's maintenance will take down. Each customer gets their own mail.
-        </p>
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+          <div className="max-w-[68ch]">
+            <h1 className="text-[22px] font-semibold leading-tight text-[#1a1b21]">
+              {view === "history" ? "Sent maintenance mails" : "Planned maintenance mail"}
+            </h1>
+            <p className="mt-1.5 text-[14px] leading-relaxed text-[#6b6785]">
+              {view === "history"
+                ? "Every maintenance mail sent from the CRM: when, by whom, and which customers got it."
+                : "Tell customers which of their circuits a vendor's maintenance will take down. Each customer gets their own mail."}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {isAdmin && (
+              <button type="button" onClick={() => setManagingAccess(true)}
+                className={`inline-flex items-center gap-2 rounded-lg border border-[#e4def2] bg-white px-4 py-2 text-[14px] font-semibold text-[#4b4863] transition hover:border-[#cfc6f5] hover:text-[#1a1b21] ${focusRing}`}>
+                <KeyRound size={15} /> Access
+              </button>
+            )}
+            <button type="button" onClick={() => setView(view === "history" ? "compose" : "history")}
+              className={`inline-flex items-center gap-2 rounded-lg border border-[#e4def2] bg-white px-4 py-2 text-[14px] font-semibold text-[#4b4863] transition hover:border-[#cfc6f5] hover:text-[#1a1b21] ${focusRing}`}>
+              {view === "history" ? <><PenLine size={15} /> Back to the mail</> : <><History size={15} /> History</>}
+            </button>
+          </div>
+        </div>
+        {managingAccess && <MaintenanceMailAccess onClose={() => setManagingAccess(false)} />}
       </header>
 
+      {view === "history" ? <MaintenanceMailHistory /> : (<>
       {outcome && (
         <section aria-live="polite" className="mt-5 rounded-xl border border-[#e4def2] bg-white px-5 py-4">
           <p className="text-[15px] font-semibold text-[#1a1b21]">{outcome.message}</p>
@@ -329,6 +355,7 @@ function MaintenanceMail() {
           </div>
         </section>
       </div>
+      </>)}
 
       {blocker.state === "blocked" && (
         <ConfirmDialog icon={<LogOut size={20} />} tone="danger" title="Leave without sending?"
@@ -358,11 +385,12 @@ function MaintenanceMail() {
   );
 }
 
-// Admins only; anyone else opening the address goes back to the dashboard.
+// Admins, and users an admin gave access; anyone else opening the address goes back to the dashboard.
 function AdminMaintenanceMail() {
   const { user } = useAuth();
   if (!user) return null;
-  return user.role === "admin" ? <MaintenanceMail /> : <Navigate to="/dashboard" replace />;
+  const isAdmin = user.role === "admin";
+  return isAdmin || user.canSendMaintenanceMail ? <MaintenanceMail isAdmin={isAdmin} /> : <Navigate to="/dashboard" replace />;
 }
 
 export default AdminMaintenanceMail;

@@ -1,15 +1,16 @@
 const mongoose = require("mongoose");
 const Connection = require("../models/connectionModel");
 const MaintenanceMail = require("../models/maintenanceMail.model");
+const User = require("../models/userModel");
+const ROLES = require("../constants/roles");
 const asyncHandler = require("../utils/asyncHandler");
 const AppError = require("../utils/AppError");
 const logger = require("../utils/logger");
 const { escapeRegex } = require("../utils/security");
-const { canAccessCustomer } = require("../utils/access");
 const { sendViaEmailJS, buildHtmlTemplate } = require("../services/sendEmail");
 const { MAINTENANCE_MAIL_FROM, maintenanceCc, parseMaintenance, parseDraft, buildMaintenanceMail } = require("../services/maintenanceMail.service");
 
-// Planned-maintenance mails: the user enters the telco LSIs the vendor says are affected, sees whose
+// Planned-maintenance mails (admins, and users an admin gave access): the user enters the telco LSIs the vendor says are affected, sees whose
 // circuits they are, and sends each customer one mail listing their affected FAB circuits.
 
 const MAX_LSIS = 300;
@@ -32,9 +33,8 @@ const summarize = (connection) => ({
 });
 
 // Why a connection can't be mailed, or null.
-const problemOf = (user, connection) => {
+const problemOf = (connection) => {
   if (!connection.customer) return "No customer";
-  if (!canAccessCustomer(user, connection.customer)) return "Not your customer";
   if (NOT_MAILED.includes(connection.status)) return `Connection is ${connection.status}`;
   if (!connection.fabCircuitId) return "No FAB circuit ID";
   if (!connection.customer.email) return "Customer has no email";
@@ -58,15 +58,8 @@ const lookup = asyncHandler(async (req, res) => {
 
   const results = lsis.map((lsi) => {
     const matches = connections.filter((c) => c.telecoCircuitId.toLowerCase() === lsi.toLowerCase());
-    // An employee sees only that another customer's circuit exists, not whose it is.
-    return {
-      lsi,
-      connections: matches.map((c) => {
-        const problem = problemOf(req.user, c);
-        const data = problem === "Not your customer" ? { _id: c._id, telecoCircuitId: c.telecoCircuitId } : summarize(c);
-        return { ...data, problem };
-      }),
-    };
+    // Anyone with access mails every affected customer, whoever manages them.
+    return { lsi, connections: matches.map((c) => ({ ...summarize(c), problem: problemOf(c) })) };
   });
   res.status(200).json({ success: true, results });
 });
@@ -83,7 +76,7 @@ const loadRecipients = async (user, ids) => {
   const byCustomer = new Map();
   const skipped = [];
   for (const connection of connections) {
-    const problem = problemOf(user, connection);
+    const problem = problemOf(connection);
     if (problem) { skipped.push({ _id: connection._id, telecoCircuitId: connection.telecoCircuitId, problem }); continue; }
     const key = String(connection.customer._id);
     if (!byCustomer.has(key)) byCustomer.set(key, { customer: connection.customer, circuits: [] });
@@ -161,4 +154,68 @@ const send = asyncHandler(async (req, res) => {
   });
 });
 
-module.exports = { lookup, preview, send };
+const HISTORY_PAGE_SIZE = 20;
+
+// GET /api/maintenance-mails/history?page=1: sent maintenance mails, newest first.
+const history = asyncHandler(async (req, res) => {
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const [total, records] = await Promise.all([
+    MaintenanceMail.countDocuments(),
+    MaintenanceMail.find()
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * HISTORY_PAGE_SIZE)
+      .limit(HISTORY_PAGE_SIZE)
+      .populate("sentBy", "name")
+      .lean(),
+  ]);
+  res.status(200).json({
+    success: true,
+    page,
+    pages: Math.max(1, Math.ceil(total / HISTORY_PAGE_SIZE)),
+    total,
+    sends: records.map(({ _id, subject, details, cc, sentBy, recipients, createdAt }) => ({
+      _id, subject, cc: cc || [], sentAt: createdAt, sentBy: sentBy?.name || "Unknown",
+      windowStart: details?.windowStart, windowEnd: details?.windowEnd, activity: details?.activity,
+      recipients: recipients.map(({ customerName, email, circuits, status, error }) => ({
+        customerName, email, status: status || "Not sent", error,
+        circuits: circuits.map((c) => ({ fabCircuitId: c.fabCircuitId, telecoCircuitId: c.telecoCircuitId })),
+      })),
+    })),
+  });
+});
+
+// Admins always have the maintenance mail page; anyone else only when an admin gave them access.
+const canSendMaintenanceMail = (user) => user.role === ROLES.ADMIN || Boolean(user.canSendMaintenanceMail);
+const requireMaintenanceAccess = (req, res, next) => (canSendMaintenanceMail(req.user)
+  ? next()
+  : next(new AppError("You don't have access to maintenance mails. Ask an admin for it.", 403)));
+
+// GET /api/maintenance-mails/access (admins): every user but admins, with whether they have access.
+const listAccess = asyncHandler(async (req, res) => {
+  const users = await User.find({ role: { $ne: ROLES.ADMIN } })
+    .select("name email role isActive canSendMaintenanceMail").sort({ name: 1 }).lean();
+  res.status(200).json({
+    success: true,
+    users: users.map(({ _id, name, email, role, isActive, canSendMaintenanceMail: allowed }) => ({
+      _id, name, email, role, isActive, allowed: Boolean(allowed),
+    })),
+  });
+});
+
+// PATCH /api/maintenance-mails/access/:userId  { allowed: true | false } (admins)
+const setAccess = asyncHandler(async (req, res) => {
+  if (typeof req.body.allowed !== "boolean") throw new AppError("allowed must be true or false", 400);
+  if (!mongoose.isValidObjectId(req.params.userId)) throw new AppError("User not found", 404);
+  const user = await User.findById(req.params.userId).select("name role canSendMaintenanceMail");
+  if (!user) throw new AppError("User not found", 404);
+  if (user.role === ROLES.ADMIN) throw new AppError("Admins always have access", 400);
+  user.canSendMaintenanceMail = req.body.allowed;
+  await user.save({ validateModifiedOnly: true });
+  logger.info("Maintenance mail access changed", { user: user._id, allowed: req.body.allowed, by: req.user._id });
+  res.status(200).json({
+    success: true,
+    message: req.body.allowed ? `${user.name} can now send maintenance mails` : `${user.name} can no longer send maintenance mails`,
+  });
+});
+
+module.exports = { lookup, preview, send, history, requireMaintenanceAccess, listAccess, setAccess };

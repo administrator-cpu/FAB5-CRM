@@ -66,6 +66,11 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: true
     },
+    // Lets a non-admin use the planned maintenance mail page (admins always can). Given by an admin.
+    canSendMaintenanceMail: {
+      type: Boolean,
+      default: false
+    },
     isProfileComplete: {
       type: Boolean,
       default: false
