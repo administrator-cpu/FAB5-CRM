@@ -23,4 +23,6 @@ const MaintenanceMailSchema = new mongoose.Schema({
   recipients: [RecipientSchema],
 }, { timestamps: true });
 
+MaintenanceMailSchema.index({ createdAt: -1 });
+
 module.exports = mongoose.model("MaintenanceMail", MaintenanceMailSchema);

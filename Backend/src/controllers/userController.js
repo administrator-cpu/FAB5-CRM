@@ -3,6 +3,7 @@ const User = require("../models/userModel");
 const jwt = require("jsonwebtoken");
 const asyncHandler = require("../utils/asyncHandler");
 const AppError = require("../utils/AppError");
+const ROLES = require("../constants/roles");
 const logger = require("../utils/logger");
 const { getRedis } = require("../config/cache");
 const { sendOTPEmail } = require("../services/sendEmail");
@@ -48,6 +49,7 @@ const safeUser = (user) => ({
   dob: user.dob,
   isProfileComplete: user.isProfileComplete,
   isActive: user.isActive,
+  canSendMaintenanceMail: user.role === ROLES.ADMIN || Boolean(user.canSendMaintenanceMail),
   createdAt: user.createdAt,
 });
 
