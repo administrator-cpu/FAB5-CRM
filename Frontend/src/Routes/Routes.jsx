@@ -31,6 +31,7 @@ const EditRegectedConnection = lazy(() => import("../Components/Connection/EditR
 const BulkConnectionUpload = lazy(() => import("../Components/Connection/BulkConnectionUpload"));
 const IpJustificationFormPage = lazy(() => import("../Components/Customer/IpJustificationFormPage"));
 const ReportsDashboard = lazy(() => import("../Pages/ReportsDashboard"));
+const MaintenanceMail = lazy(() => import("../Components/Dashboard/MaintenanceMail"));
 
 
 export const router = createBrowserRouter(
@@ -62,6 +63,10 @@ export const router = createBrowserRouter(
 
         <Route path="/customers/add" element={<Dashboard />}>
           <Route index element={<AddCustomer />} />
+        </Route>
+
+        <Route path="/maintenance-mail" element={<Dashboard />}>
+          <Route index element={<MaintenanceMail />} />
         </Route>
 
         <Route path="/profile" element={<Profile />} />

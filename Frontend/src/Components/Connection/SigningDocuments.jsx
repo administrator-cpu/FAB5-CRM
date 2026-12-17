@@ -5,10 +5,14 @@ import { Link } from "react-router-dom";
 import { useConnection } from "../../Context/ConnectionContext";
 import { EsignStatusNote, EsignSignerForm } from "./EsignPanel";
 
-// Signed copies can be replaced until the order is first approved (mirrors the backend rule).
-const isLocked = (connection) =>
-  !["Pending", "Rejected"].includes(connection.status) ||
-  (connection.history || []).some((entry) => ["APPROVED", "ACTIVATED"].includes(entry.action));
+// Signed copies can be replaced until the order is first approved (mirrors the backend rule). When an
+// edited order got new documents, only an approval after they were generated locks them.
+const isLocked = (connection) => {
+  if (!["Pending", "Rejected"].includes(connection.status)) return true;
+  const since = connection.generatedDocuments?.caf?.generatedAt;
+  return (connection.history || []).some((entry) =>
+    ["APPROVED", "ACTIVATED"].includes(entry.action) && (!since || !entry.date || new Date(entry.date) > new Date(since)));
+};
 
 const DocumentRow = ({ title, unsigned, signed, esign, file, onFileChange, canUpload, inputName }) => (
   <div className="flex flex-col gap-3 p-4 bg-gray-50 border border-gray-200 rounded-lg">
@@ -81,7 +85,8 @@ const SigningDocuments = ({ connection, user, onUploaded }) => {
   // A combined CAF & PO request (CAF_PO, one document for the customer) counts for both rows.
   const latestEsign = (docType) =>
     [...(connection.esignRequests || [])].reverse()
-      .find((request) => request.docType === docType || request.docType === "CAF_PO") || null;
+      // Requests sent for an earlier version of an edited order don't count.
+      .find((request) => request.status !== "SUPERSEDED" && (request.docType === docType || request.docType === "CAF_PO")) || null;
   const esignCaf = latestEsign("CAF");
   const esignPo = latestEsign("PO");
   // eSign covers new single orders only for now (not bulk batches or modifications).

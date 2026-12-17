@@ -212,6 +212,33 @@ const EMAIL_TEMPLATES = {
     `,
   }),
 
+  // Sent to whoever rejected the order once it has been edited and resubmitted.
+  ORDER_RESUBMITTED: (connection) => {
+    const escape = (text) => String(text ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    const changes = connection.resubmission?.changes || [];
+    return {
+      subject: `Order Resubmitted After Rejection – ${connection.opportunityId}`,
+      htmlContent: `
+      <p>Dear Sir/Madam,</p>
+      <p>Greetings from ${COMPANY_NAME}!!</p>
+      <p>
+        The order with <strong>Opportunity ID: ${escape(connection.opportunityId)}</strong>
+        ${connection.customer?.name ? `for <strong>${escape(connection.customer.name)}</strong>` : ""}
+        has been edited by ${escape(connection.resubmission?.editedBy || "the account manager")} and sent back for approval.
+      </p>
+      ${connection.resubmission?.reason ? `<p><strong>Reason it was rejected:</strong> ${escape(connection.resubmission.reason)}</p>` : ""}
+      ${changes.length ? `<p><strong>What changed:</strong></p><ul>${changes.map((c) => `<li>${escape(c)}</li>`).join("")}</ul>` : "<p>No order details were changed.</p>"}
+      <p>${connection.resubmission?.documentsRegenerated
+        ? "The CAF and PO were generated again with the new details. The order can be approved once the customer has signed the new copies."
+        : "The CAF and PO are unchanged."}</p>
+      <p>Please review the order in the CRM.</p>
+      <br/>
+      <p>Sincerely,</p>
+      <p>Customer Relationship Manager<br/>${COMPANY_NAME}</p>
+    `,
+    };
+  },
+
   ORDER_GENERATED: (connection) => ({
     subject: "Order Placed with Upstream – Under Implementation",
     htmlContent: `
@@ -485,7 +512,7 @@ const EMAIL_TEMPLATES = {
 
 // ─── Valid Type Maps ──────────────────────────────────────────────────────────
 
-const CONNECTION_TYPES = ["WELCOME", "WELCOME_BULK", "ORDER_APPROVED", "ORDER_REJECTED", "ORDER_GENERATED", "ACTIVATED", "CANCELLED", "BULK_ORDER_GENERATED"];
+const CONNECTION_TYPES = ["WELCOME", "WELCOME_BULK", "ORDER_APPROVED", "ORDER_REJECTED", "ORDER_RESUBMITTED", "ORDER_GENERATED", "ACTIVATED", "CANCELLED", "BULK_ORDER_GENERATED"];
 const DISCONNECTION_TYPES = ["DISCONNECTION", "RETENTION", "EXTENSION"];
 const CHANGE_TYPES = ["UPGRADE", "DOWNGRADE", "SHIFTING"];
 
@@ -575,6 +602,7 @@ const sendConnectionEmail = async (type, connection, employee) => {
     WELCOME_BULK: connection.createdByEmail || CRM_EMAIL,
     ORDER_APPROVED: standardCreatedByEmail || CRM_EMAIL,
     ORDER_REJECTED: standardCreatedByEmail || CRM_EMAIL,
+    ORDER_RESUBMITTED: connection.resubmission?.notifyEmail || CRM_EMAIL,
     ORDER_GENERATED: standardCreatedByEmail || CRM_EMAIL,
     ACTIVATED: standardCreatedByEmail || CRM_EMAIL,
     CANCELLED: standardCreatedByEmail || CRM_EMAIL,
@@ -582,9 +610,11 @@ const sendConnectionEmail = async (type, connection, employee) => {
   };
 
   const to = toMap[type] || standardCreatedByEmail;
+  // A resubmission also goes to the commercial team inbox, so any approver can pick it up.
+  const cc = type === "ORDER_RESUBMITTED" && CRM_EMAIL && CRM_EMAIL !== to ? buildCC(CRM_EMAIL) : null;
 
   try {
-    await sendViaEmailJS(subject, htmlContent, to, null, null);
+    await sendViaEmailJS(subject, htmlContent, to, cc, null);
     logger.info(`✅ ${type} email sent`, { type, to });
   } catch (error) {
     logger.error(`❌ Failed to send ${type} email`, {
@@ -634,5 +664,6 @@ module.exports = {
   sendConnectionEmail,
   sendTransactionEmail,
   sendChangeEmail,
-  sendViaEmailJS
+  sendViaEmailJS,
+  buildHtmlTemplate
 };

@@ -267,11 +267,22 @@ export const ConnectionProvider = ({ children }) => {
     [getDashboardData],
   );
 
+  const restoreConnection = useCallback(
+    async (id) => {
+      return await handleRequest(
+        () => ConnectionService.restore(id),
+        "The link is active again as it was",
+        () => getDashboardData(),
+      );
+    },
+    [getDashboardData],
+  );
+
   const updateConnection = useCallback(
     async (id, e) => {
       return await handleRequest(
         () => ConnectionService.update(id, e),
-        "Update Successful",
+        "Changes saved and sent for approval",
         () => getDashboardData(),
       );
     },
@@ -365,6 +376,7 @@ export const ConnectionProvider = ({ children }) => {
       addIp,
       cancel,
       updateConnection,
+      restoreConnection,
       downloadBulkTemplate,
       previewBulkUpload,
       createBulkConnections,
@@ -396,6 +408,7 @@ export const ConnectionProvider = ({ children }) => {
       Reject,
       cancel,
       updateConnection,
+      restoreConnection,
       Delete,
       downloadBulkTemplate,
       previewBulkUpload,

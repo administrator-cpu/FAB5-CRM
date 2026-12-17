@@ -6,7 +6,8 @@ const GlobalBackButton = () => {
   const navigate = useNavigate();
   const location = useLocation();
 
-  if (location.pathname === '/' || location.pathname === '/dashboard' || location.pathname === '/customers/add') {
+  // The maintenance mail page has its own back button, which checks for unsent changes.
+  if (location.pathname === '/' || location.pathname === '/dashboard' || location.pathname === '/customers/add' || location.pathname === '/maintenance-mail') {
     return null;
   }
 

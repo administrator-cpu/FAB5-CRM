@@ -5,7 +5,7 @@ const { protect, authorize } = require("../middlewares/authMiddleware");
 const {
   createConnection, connectionByCustomer, getConnectionById,
   getConnectionsByStatus, approveConnection, rejectConnection,
-  editRejectedConnection, editRemark, migratePurchaseOrders, updateProviderCost,
+  editRejectedConnection, restoreRejectedConnection, editRemark, migratePurchaseOrders, updateProviderCost,
   markAsGeneration, cancelConnection, deleteConnection, activateConnection,
   editConnection, updateCoordinates, shiftConnection, addIp, undoDisconnection,
   getProjectManagerReport, downloadDocument, transferConnections, removeTransferLog, checkDuplicateTelcoCircuitIds,
@@ -36,6 +36,7 @@ router.patch("/:id/telco-circuit-id", protect, updateDashboardMetricsPostRespons
 router.patch("/:id/topology", protect, updateDashboardMetricsPostResponse, authorize(ROLES.ADMIN), updateTopology);
 router.put("/:id/coordinates", protect, updateDashboardMetricsPostResponse, authorize(ROLES.ADMIN), updateCoordinates);
 router.patch("/:id/edit-rejected", protect, updateDashboardMetricsPostResponse, authorize(ROLES.EMPLOYEE, ROLES.ADMIN), editRejectedConnection);
+router.patch("/:id/restore", protect, updateDashboardMetricsPostResponse, authorize(ROLES.EMPLOYEE, ROLES.ADMIN), restoreRejectedConnection);
 router.patch("/:id/cancel", protect, updateDashboardMetricsPostResponse, authorize(ROLES.PROJECT_MANAGER, ROLES.ADMIN), cancelConnection);
 router.put("/:id/provider-cost", protect, updateDashboardMetricsPostResponse, authorize(ROLES.ORDER_GENERATION, ROLES.ADMIN), updateProviderCost);
 router.patch("/:id/activate", protect, updateDashboardMetricsPostResponse, authorize(ROLES.PROJECT_MANAGER, ROLES.ADMIN), activateConnection);

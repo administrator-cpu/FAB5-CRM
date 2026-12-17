@@ -5,10 +5,14 @@ const hasSignedDocuments = (connection) =>
   Boolean(connection.caf?.url) &&
   connection.purchaseOrders.some((po) => po.requestType === "CREATED" && po.url);
 
-// Signed copies can be replaced until the order is first approved.
-const areSignedDocumentsLocked = (connection) =>
-  !["Pending", "Rejected"].includes(connection.status) ||
-  connection.history.some((entry) => ["APPROVED", "ACTIVATED"].includes(entry.action));
+// Signed copies can be replaced until the order is first approved. When an edited order got new
+// documents, only an approval of those (after they were generated) locks them.
+const areSignedDocumentsLocked = (connection) => {
+  if (!["Pending", "Rejected"].includes(connection.status)) return true;
+  const since = connection.generatedDocuments?.caf?.generatedAt;
+  return connection.history.some((entry) =>
+    ["APPROVED", "ACTIVATED"].includes(entry.action) && (!since || !entry.date || new Date(entry.date) > new Date(since)));
+};
 
 // Puts the signed CAF and/or PO on the connection (replacing any earlier copy) and returns
 // the labels for the history note, e.g. ["CAF", "PO (replaced)"].
