@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import CancelOrder from './CancelOrder';
+import { useConnection } from '../../Context/ConnectionContext';
 
 const QuickActions = ({ 
   status, 
@@ -26,6 +27,8 @@ const QuickActions = ({
   };
   
   const [genPrice, setGenPrice] = useState("");
+  const [isRestoring, setIsRestoring] = useState(false);
+  const { restoreConnection, getConnectionById } = useConnection();
   const { id, cid } = useParams();
 
   const handleCircuitChange = (e) => {
@@ -60,6 +63,19 @@ const QuickActions = ({
     ? (connection?.rmacdForms || []).find(f => String(f.historyEntryId) === String(requestEntry?._id))
     : null;
   const awaitingSignedDocuments = (requestType === 'CREATED' && !hasSignedDocuments) || Boolean(rmacdForm && !rmacdForm.signed?.url);
+
+  // A link that has been live is never edited after a rejection: the rejected change is dropped and
+  // the link goes back to how it ran (older rejections are restored with the button below).
+  const wasLive = historyList.some(h => h.action === 'ACTIVATED');
+  const canEditOrder = !wasLive && (status === 'Rejected' || (requestType === 'CREATED' && !hasSignedDocuments));
+
+  const handleRestore = async () => {
+    if (isRestoring) return;
+    setIsRestoring(true);
+    const result = await restoreConnection(cid);
+    if (result) await getConnectionById(cid);
+    setIsRestoring(false);
+  };
 
   // 1. OWNER ACTIONS
   if (status === 'Pending' && (userRole === 'owner' || userRole === 'admin')) {
@@ -181,17 +197,29 @@ const QuickActions = ({
   if (userRole === 'employee' || userRole === 'admin') {
     if (status === 'Cancelled' || status === 'Canceled') return null;
     
+    if (status === "Rejected" && wasLive) {
+      return (
+        <button type="button" onClick={handleRestore} disabled={isRestoring} className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white px-4 py-2 rounded text-sm font-semibold shadow-sm transition">
+          {isRestoring ? "Restoring..." : "Restore live link"}
+        </button>
+      );
+    }
+
     if (status === "Rejected" || status === "Pending") {
+      const canDelete = status === "Pending" && connection?.history?.length === 1;
+      if (!canEditOrder && !canDelete) return null;
       return (
         <div className="flex gap-2">
-          {(status === "Pending" && connection?.history?.length === 1) && (
+          {canDelete && (
             <button type="button" onClick={onDelete} className="bg-red-400 border hover:bg-red-50 text-white hover:text-black px-4 py-2 rounded text-sm font-semibold shadow-sm transition">
               Delete
             </button>
           )}
-          <Link to={`/customer/${id}/connection/${cid}/edit`} className="bg-white border hover:bg-gray-50 text-gray-700 px-4 py-2 rounded text-sm font-semibold shadow-sm transition">
-            Edit
-          </Link>
+          {canEditOrder && (
+            <Link to={`/customer/${id}/connection/${cid}/edit`} className="bg-white border hover:bg-gray-50 text-gray-700 px-4 py-2 rounded text-sm font-semibold shadow-sm transition">
+              {status === "Rejected" ? "Edit & resubmit" : "Edit"}
+            </Link>
+          )}
         </div>
       );
     } else if(status !== "Rejected" && status !== "Pending") {

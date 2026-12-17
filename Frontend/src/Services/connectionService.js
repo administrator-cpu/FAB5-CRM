@@ -19,6 +19,12 @@ export const ConnectionService = {
     });
     return data;
   },
+  restore: async (id) => {
+    const { data } = await api.patch(`/connection/${id}/restore`, {}, {
+      withCredentials: true,
+    });
+    return data;
+  },
   cancel: async (id, e) => {
     const { data } = await api.patch(`/connection/${id}/cancel`, e, {
       withCredentials: true,

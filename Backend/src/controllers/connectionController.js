@@ -57,6 +57,38 @@ const getRequestType = (historyArray) => {
 
 const RMACD_REQUEST_TYPES = ["UPGRADE", "DOWNGRADE", "SHIFTING"];
 
+const REQUEST_LABELS = {
+  UPGRADE: "Upgrade", DOWNGRADE: "Downgrade", SHIFTING: "Shift", RATE_REVISION: "Rate revision", IP_ADDITION: "IP addition",
+};
+
+// The change request being processed: the latest creation / upgrade / downgrade / shift / rate revision / IP addition.
+const currentRequestType = (history) => [...history].reverse()
+  .find((entry) => ["CREATED", ...Object.keys(REQUEST_LABELS)].includes(entry.action))?.action || "CREATED";
+
+const wasActivated = (connection) => connection.history.some((entry) => entry.action === "ACTIVATED");
+
+// Puts a live link back as it ran at its last activation, undoing a change request that won't go
+// ahead (rejected). Adds no ACTIVATED entry: integrations read those as activation dates.
+const restoreLastActive = (connection) => {
+  const last = [...connection.history].reverse().find((entry) => entry.action === "ACTIVATED");
+  if (!last) return false;
+  if (last.bandwidth !== undefined) connection.bandwidth = last.bandwidth;
+  if (last.serviceType) connection.serviceType = last.serviceType;
+  if (last.commercials) connection.commercials = last.commercials;
+  if (last.technicalDetails?.aEnd || last.technicalDetails?.telcoProvider) connection.technicalDetails = last.technicalDetails;
+  const providerCost = lastProviderCost(connection.history, last);
+  if (providerCost) connection.providerCost = providerCost;
+  if (last.ips) {
+    const { count, cost, perIpCost } = last.ips;
+    connection.ips = buildIps({ count, totalCost: cost, perIpCost: perIpCost || undefined });
+  }
+  connection.isIpAdditionRequest = false;
+  connection.scheduledRateRevision = undefined;
+  connection.rejectionDetails = undefined;
+  connection.status = "Active";
+  return true;
+};
+
 // Cancelled and deleted connections no longer hold their Telco Circuit ID, so it can be reused.
 const CIRCUIT_ID_RELEASED_STATUSES = ["Cancelled", "Deleted"];
 
@@ -243,7 +275,8 @@ const getConnectionById = asyncHandler(async (req, res, next) => {
     .populate("approvedBy", "name email role")
     .populate("activatedBy", "name email role")
     .populate("history.performedBy", "name email role")
-    .populate("vendorMails.raisedBy vendorMails.decidedBy", "name");
+    .populate("vendorMails.raisedBy vendorMails.decidedBy", "name")
+    .populate("rejectionDetails.rejectedBy", "name");
 
   if (!connection) return next(new AppError("Connection not found", 404));
   if (!(await canAccessConnection(req.user, connection))) {
@@ -410,18 +443,33 @@ const rejectConnection = asyncHandler(async (req, res, next) => {
     return next(new AppError(`You can only reject connections in ${allowedStage} status`, 403));
   }
 
-  connection.status = "Rejected";
-  connection.rejectionDetails = {
-    reason,
-    rejectedBy: req.user._id,
-    rejectedAt: new Date(),
-  };
-  connection.history.push({
-    action: "REJECTED",
-    performedBy: req.user._id,
-    note: reason,
-    ...buildSnapshot(connection),
-  });
+  // A rejected change to a live link (upgrade, shift, IP addition, …) only drops that request: the link
+  // goes back to how it ran before and stays Active. A new order that was never live becomes Rejected,
+  // to be edited and resubmitted.
+  const requestType = currentRequestType(connection.history);
+  const liveLinkChange = requestType !== "CREATED" && wasActivated(connection);
+  if (liveLinkChange) {
+    restoreLastActive(connection);
+    connection.history.push({
+      action: "REJECTED",
+      performedBy: req.user._id,
+      note: `${REQUEST_LABELS[requestType] || "Change"} request rejected: ${reason}. The link continues as before.`,
+      ...buildSnapshot(connection),
+    });
+  } else {
+    connection.status = "Rejected";
+    connection.rejectionDetails = {
+      reason,
+      rejectedBy: req.user._id,
+      rejectedAt: new Date(),
+    };
+    connection.history.push({
+      action: "REJECTED",
+      performedBy: req.user._id,
+      note: reason,
+      ...buildSnapshot(connection),
+    });
+  }
   await connection.save();
 
   ioHelper.broadcastChange("connections_mutated", {
@@ -448,7 +496,9 @@ const rejectConnection = asyncHandler(async (req, res, next) => {
 
   res.status(200).json({
     success: true,
-    message: "Connection rejected",
+    message: liveLinkChange
+      ? `${REQUEST_LABELS[requestType] || "Change"} request rejected. The link stays active as it was.`
+      : "Connection rejected",
     opportunityId: connection.opportunityId,
     status: connection.status,
   });
@@ -780,11 +830,16 @@ const editConnection = asyncHandler(async (req, res, next) => {
   if (isRateRevision) {
     const oldRate = connection.commercials.ratePerMb;
     const oldMrc = connection.commercials.mrc;
+    const newRate = Number(ratePerMb);
+    if (!Number.isFinite(newRate) || newRate < 0) return next(new AppError("Rate per Mb must be a number of 0 or more", 400));
+    // Worked out here (bandwidth × new rate + IP charges) rather than trusted from the request, so a
+    // missing or stale MRC can never be scheduled.
+    const newMrc = expectedMrc(connection.bandwidth, newRate, connection.ips?.cost);
     const formattedOldMrc = new Intl.NumberFormat("en-IN").format(oldMrc);
-    const formattedNewMrc = new Intl.NumberFormat("en-IN").format(mrc);
+    const formattedNewMrc = new Intl.NumberFormat("en-IN").format(newMrc);
     connection.scheduledRateRevision = {
-      mrc: mrc,
-      ratePerMb: ratePerMb,
+      mrc: newMrc,
+      ratePerMb: newRate,
       date: new Date(),
     };
     connection.status = "Pending";
@@ -792,7 +847,7 @@ const editConnection = asyncHandler(async (req, res, next) => {
       action: "RATE_REVISION",
       performedBy: req.user._id,
       date: new Date(),
-      note: `Rate Revised ${oldRate} → ${ratePerMb} per MB.. (MRC: ₹${formattedOldMrc} → ₹${formattedNewMrc}). Scheduled for next billing cycle.`,
+      note: `Rate revised ${oldRate} → ${newRate} per Mb (MRC: ₹${formattedOldMrc} → ₹${formattedNewMrc}). Scheduled for next billing cycle.`,
       ...buildSnapshot(connection),
     });
     await connection.save();
@@ -888,16 +943,33 @@ const editConnection = asyncHandler(async (req, res, next) => {
   });
 });
 
-const editRejectedConnection = asyncHandler(async (req, res, next) => {
-  const {
-    AbtsId, Aaddress,
-    BbtsId, Baddress,
-    telcoProvider,
-    serviceType, bandwidth,
-    mrc, otc, advance, ratePerMb,
-    ipCount, ipCost,
-  } = req.body;
+const SERVICE_TYPES = ["DNC", "Mix", "ILL", "Peering", "IP"];
+const TELCO_PROVIDERS = ["Airtel", "TCL", "Vodafone", "Jio", "Other"];
 
+// What the CAF and PO print for an order, as labelled values (also used to list what an edit changed).
+const printedDetails = (connection) => ({
+  "Service type": connection.serviceType || "",
+  Bandwidth: `${Number(connection.bandwidth) || 0} Mbps`,
+  "Rate per Mb": `₹${Number(connection.commercials?.ratePerMb) || 0}`,
+  MRC: `₹${Number(connection.commercials?.mrc) || 0}`,
+  OTC: `₹${Number(connection.commercials?.otc) || 0}`,
+  "Number of IPs": String(Number(connection.ips?.count) || 0),
+  "A-end BTS ID": connection.technicalDetails?.aEnd?.btsId || "",
+  "A-end address": connection.technicalDetails?.aEnd?.address || "",
+  "B-end BTS ID": connection.technicalDetails?.bEnd?.btsId || "",
+  "B-end address": connection.technicalDetails?.bEnd?.address || "",
+  "Billing address": connection.billingProfileId ? String(connection.billingProfileId) : "",
+});
+
+// Labelled changes between two printedDetails results, e.g. "Bandwidth: 60 Mbps → 100 Mbps".
+const describeChanges = (before, after) => Object.keys(after)
+  .filter((label) => before[label] !== after[label])
+  .map((label) => (label === "Billing address" ? "Billing address changed" : `${label}: ${before[label] || "—"} → ${after[label] || "—"}`));
+
+// Edits a new order that was rejected (or is still pending and unsigned) and sends it back for approval.
+// Every field is sent; the MRC is worked out here as on creation (bandwidth × rate per Mb + IP charges).
+const editRejectedConnection = asyncHandler(async (req, res, next) => {
+  const body = req.body;
   const connection = await Connection.findById(req.params.id);
   if (!connection) return next(new AppError("Connection not found", 404));
 
@@ -905,78 +977,209 @@ const editRejectedConnection = asyncHandler(async (req, res, next) => {
     return next(new AppError(`Cannot edit a connection with status: ${connection.status}`, 400));
   }
 
-  if (req.user.role === ROLES.EMPLOYEE) {
-    const customer = await Customer.findById(connection.customer);
-    if (!customer?.managedBy.equals(req.user._id)) {
-      return next(new AppError("You can only edit your own customers' connections", 403));
-    }
+  const customer = await Customer.findById(connection.customer);
+  if (req.user.role === ROLES.EMPLOYEE && !customer?.managedBy.equals(req.user._id)) {
+    return next(new AppError("You can only edit your own customers' connections", 403));
+  }
+
+  // A link that has been live is never edited here: a rejected change to it is dropped (or, for
+  // ones rejected before that rule, put back with restoreRejectedConnection).
+  if (wasActivated(connection)) {
+    return next(new AppError("This connection has been live, so it can't be edited here. Restore the live link, then raise a new MACD request.", 400));
   }
 
   // A pending order stays editable only until the customer signs it; editing after that would
-  // get values approved that differ from the signed documents. Pending changes to a live
-  // connection (upgrade, rate revision, IP addition, …) carry their own request and aren't edited here.
-  if (connection.status === "Pending") {
-    const { entry } = currentRmacdForm(connection);
-    const requestType = entry?.action || "CREATED";
-    if (requestType !== "CREATED") {
-      return next(new AppError(`This connection has a pending ${requestType.replace("_", " ").toLowerCase()} request. Ask an approver to reject it, then edit and resubmit.`, 400));
+  // get values approved that differ from the signed documents.
+  if (connection.status === "Pending" && hasSignedDocuments(connection)) {
+    return next(new AppError("The signed CAF and PO are already uploaded. Ask an approver to reject the order, then edit it and upload newly signed copies.", 400));
+  }
+
+  const text = (value) => String(value ?? "").trim();
+  const amount = (value, label, { required = false, whole = false } = {}) => {
+    if (value === undefined || value === null || text(value) === "") {
+      if (required) throw new AppError(`${label} is required`, 400);
+      return 0;
     }
-    if (hasSignedDocuments(connection)) {
-      return next(new AppError("The signed CAF and PO are already uploaded. Ask an approver to reject the order, then edit it and upload newly signed copies.", 400));
+    const number = Number(value);
+    if (!Number.isFinite(number) || number < 0 || (whole && !Number.isInteger(number))) {
+      throw new AppError(`${label} must be ${whole ? "a whole number" : "a number"} of 0 or more`, 400);
+    }
+    return number;
+  };
+
+  const serviceType = text(body.serviceType);
+  if (!SERVICE_TYPES.includes(serviceType)) return next(new AppError("Choose a service type", 400));
+  const telcoProvider = text(body.telcoProvider);
+  if (!TELCO_PROVIDERS.includes(telcoProvider)) return next(new AppError("Choose a telecom provider", 400));
+
+  const isIpOnly = serviceType === "IP";
+  const bandwidth = amount(body.bandwidth, "Bandwidth", { required: !isIpOnly });
+  if (!isIpOnly && bandwidth <= 0) return next(new AppError("Bandwidth must be more than 0", 400));
+  const ratePerMb = amount(body.ratePerMb, "Rate per Mb", { required: !isIpOnly });
+  const ipCount = amount(body.ipCount, "Number of IPs", { whole: true });
+  const perIpCost = amount(body.RatePerIP, "Per IP cost");
+  if (isIpOnly && ipCount < 1) return next(new AppError("An IP order needs at least 1 IP", 400));
+  const otc = amount(body.otc, "One time charge");
+  const advance = amount(body.advance, "Advance payment");
+
+  const aAddress = text(body.Aaddress);
+  if (!isIpOnly && !aAddress) return next(new AppError("A-end address is required", 400));
+  const hasBEnd = !isIpOnly && serviceType !== "ILL";
+  const bAddress = hasBEnd ? text(body.Baddress) : "";
+  if (hasBEnd && !bAddress) return next(new AppError("B-end address is required", 400));
+
+  if (body.billingProfileId) {
+    if (!customer?.billingProfile?.id(body.billingProfileId)) {
+      return next(new AppError("Selected billing address does not belong to this customer", 400));
+    }
+    connection.billingProfileId = body.billingProfileId;
+  }
+
+  const printedBefore = printedDetails(connection);
+  const otherBefore = {
+    telcoProvider: connection.technicalDetails?.telcoProvider || "",
+    advance: Number(connection.commercials?.advance) || 0,
+    perIpCost: Number(connection.ips?.perIpCost) || 0,
+    remarks: connection.remarks || "",
+    location: JSON.stringify([connection.technicalDetails?.aEnd?.latitude, connection.technicalDetails?.aEnd?.longitude,
+      connection.technicalDetails?.bEnd?.latitude, connection.technicalDetails?.bEnd?.longitude].map((v) => String(v ?? ""))),
+  };
+
+  const ipTotal = Math.round(ipCount * perIpCost * 100) / 100;
+  connection.serviceType = serviceType;
+  connection.bandwidth = String(bandwidth);
+  connection.technicalDetails.telcoProvider = telcoProvider;
+  connection.technicalDetails.aEnd = {
+    btsId: text(body.AbtsId), address: aAddress, latitude: text(body.Alatitude), longitude: text(body.Alongitude),
+  };
+  connection.technicalDetails.bEnd = hasBEnd
+    ? { btsId: text(body.BbtsId), address: bAddress, latitude: text(body.Blatitude), longitude: text(body.Blongitude) }
+    : { btsId: "", address: "" };
+  connection.commercials.mrc = expectedMrc(bandwidth, ratePerMb, ipTotal);
+  connection.commercials.ratePerMb = ratePerMb;
+  connection.commercials.otc = otc;
+  connection.commercials.advance = advance;
+  connection.ips = buildIps({ count: ipCount, totalCost: ipTotal, perIpCost });
+  if (body.remarks !== undefined) connection.remarks = text(body.remarks);
+
+  // Changes to anything printed on the CAF / PO make new documents, and the customer signs again:
+  // the old signed copies are taken off and eSign requests still out for them no longer count.
+  const printedAfter = printedDetails(connection);
+  const changes = describeChanges(printedBefore, printedAfter);
+  const documentsRegenerated = changes.length > 0;
+  if (documentsRegenerated) {
+    const billing = (connection.billingProfileId && customer?.billingProfile?.id(connection.billingProfileId)) || customer?.billingProfile?.[0];
+    const orderDetails = {
+      serviceType, bandwidth, ratePerMb, mrc: connection.commercials.mrc, otc, ipCount,
+      aEndBtsId: connection.technicalDetails.aEnd.btsId, aEndAddress: connection.technicalDetails.aEnd.address,
+      bEndBtsId: connection.technicalDetails.bEnd?.btsId, bEndAddress: connection.technicalDetails.bEnd?.address,
+    };
+    const generatedAt = new Date();
+    const [generatedPo, generatedCaf] = await Promise.all([
+      createGeneratedPo({ opportunityId: connection.opportunityId, customer, billing, connection: orderDetails }),
+      createGeneratedCaf({ opportunityId: connection.opportunityId, customer, billing, connection: orderDetails }),
+    ]);
+    connection.generatedDocuments = {
+      po: { ...generatedPo, generatedAt },
+      caf: { ...generatedCaf, generatedAt },
+    };
+    connection.caf = undefined;
+    connection.purchaseOrders = connection.purchaseOrders.filter((po) => po.requestType !== "CREATED");
+    for (const request of connection.esignRequests || []) {
+      if (["CAF", "PO", "CAF_PO"].includes(request.docType) && request.status === "PENDING") request.status = "SUPERSEDED";
     }
   }
+  const otherChanges = [];
+  if (otherBefore.telcoProvider !== telcoProvider) otherChanges.push(`Telecom provider: ${otherBefore.telcoProvider || "—"} → ${telcoProvider}`);
+  if (otherBefore.advance !== advance) otherChanges.push(`Advance: ₹${otherBefore.advance} → ₹${advance}`);
+  if (otherBefore.perIpCost !== Number(connection.ips?.perIpCost || 0) && !changes.some((c) => c.startsWith("MRC"))) {
+    otherChanges.push(`Per IP cost: ₹${otherBefore.perIpCost} → ₹${Number(connection.ips?.perIpCost || 0)}`);
+  }
+  if (otherBefore.location !== JSON.stringify([connection.technicalDetails.aEnd.latitude, connection.technicalDetails.aEnd.longitude,
+    connection.technicalDetails.bEnd?.latitude, connection.technicalDetails.bEnd?.longitude].map((v) => String(v ?? "")))) {
+    otherChanges.push("Latitude / longitude updated");
+  }
+  if (otherBefore.remarks !== (connection.remarks || "")) otherChanges.push("Remarks updated");
+  const allChanges = [...changes, ...otherChanges];
+
   const previousStatus = connection.status;
-  if (serviceType) connection.serviceType = serviceType;
-  if (bandwidth) connection.bandwidth = bandwidth;
-
-  if (AbtsId) connection.technicalDetails.aEnd.btsId = AbtsId;
-  if (Aaddress) connection.technicalDetails.aEnd.address = Aaddress;
-  if (BbtsId) connection.technicalDetails.bEnd.btsId = BbtsId;
-  if (Baddress) connection.technicalDetails.bEnd.address = Baddress;
-  if (telcoProvider) connection.technicalDetails.telcoProvider = telcoProvider;
-
-  if (mrc) connection.commercials.mrc = mrc;
-  if (ratePerMb) connection.commercials.ratePerMb = ratePerMb;
-  if (otc) connection.commercials.otc = otc;
-  if (advance) connection.commercials.advance = advance;
-  if (ipCount || ipCost) {
-    connection.ips = buildIps({
-      count: ipCount || connection.ips?.count,
-      totalCost: ipCost || connection.ips?.cost,
-    });
-  }
-
-  if (previousStatus === "Rejected") {
-    connection.rejectionDetails = undefined;
-  }
-
+  const rejection = connection.rejectionDetails?.reason
+    ? (connection.rejectionDetails.toObject?.() || connection.rejectionDetails)
+    : null;
+  connection.rejectionDetails = undefined;
+  connection.status = "Pending";
   connection.history.push({
     action: "EDITED",
     performedBy: req.user._id,
-    note: "Re-Submitted",
+    note: [
+      previousStatus === "Rejected"
+        ? `Edited and resubmitted after rejection${rejection ? ` (${rejection.reason})` : ""}`
+        : "Edited before signing",
+      allChanges.length ? `Changed: ${allChanges.join("; ")}` : "No details changed",
+      documentsRegenerated ? "New CAF and PO generated; the customer needs to sign them again." : "",
+    ].filter(Boolean).join(". "),
     ...buildSnapshot(connection),
   });
 
-  connection.status = "Pending";
-
   await connection.save();
-  ioHelper.broadcastChange("connections_mutated", {
-    action: "EDITED",
-    id: connection._id
-  });
 
-  logger.info("Rejected connection edited", {
-    opportunityId: connection.opportunityId,
-    editedBy: req.user._id
-  });
+  // Tell whoever rejected it (the commercial team inbox is copied) that it's back for approval.
+  if (previousStatus === "Rejected") {
+    try {
+      const rejecter = rejection?.rejectedBy ? await mongoose.model("User").findById(rejection.rejectedBy).select("email").lean() : null;
+      await sendConnectionEmail("ORDER_RESUBMITTED", {
+        opportunityId: connection.opportunityId,
+        customer: { name: customer?.name },
+        resubmission: {
+          reason: rejection?.reason,
+          changes: allChanges,
+          documentsRegenerated,
+          editedBy: req.user.name,
+          notifyEmail: rejecter?.email,
+        },
+      }, req.user);
+    } catch (error) {
+      logger.error("Failed to send ORDER_RESUBMITTED email", { opportunityId: connection.opportunityId, error: error.message });
+    }
+  }
+  ioHelper.broadcastChange("connections_mutated", { action: "EDITED", id: connection._id });
+  logger.info("Connection edited and resubmitted", { opportunityId: connection.opportunityId, editedBy: req.user._id, previousStatus });
 
   res.status(200).json({
     success: true,
-    message: "Connection edited and resubmitted for approval",
+    message: [
+      previousStatus === "Rejected" ? "Changes saved and sent for approval again." : "Changes saved.",
+      documentsRegenerated ? "New CAF and PO generated: get them signed again." : "",
+    ].filter(Boolean).join(" "),
+    documentsRegenerated,
     opportunityId: connection.opportunityId,
     status: connection.status,
   });
+});
 
+// Puts back a live link that was set to Rejected when a change to it was rejected (before such
+// rejections started keeping the link Active).
+const restoreRejectedConnection = asyncHandler(async (req, res, next) => {
+  const connection = await Connection.findById(req.params.id);
+  if (!connection) return next(new AppError("Connection not found", 404));
+  if (connection.status !== "Rejected" || !wasActivated(connection)) {
+    return next(new AppError("Only a live link whose change request was rejected can be restored", 400));
+  }
+  if (!(await canAccessConnection(req.user, connection))) {
+    return next(new AppError("You can only change your own customers' connections", 403));
+  }
+  const requestType = currentRequestType(connection.history);
+  restoreLastActive(connection);
+  connection.history.push({
+    action: "EDITED",
+    performedBy: req.user._id,
+    note: `${REQUEST_LABELS[requestType] || "Change"} request dropped after rejection. The link continues as before.`,
+    ...buildSnapshot(connection),
+  });
+  await connection.save();
+  ioHelper.broadcastChange("connections_mutated", { action: "UPDATE", id: connection._id });
+  logger.info("Rejected live link restored", { opportunityId: connection.opportunityId, by: req.user._id });
+  res.status(200).json({ success: true, message: "The link is active again as it was", status: connection.status });
 });
 
 const editRemark = asyncHandler(async (req, res, next) => {
@@ -2189,6 +2392,7 @@ module.exports = {
   cancelConnection,
   activateConnection,
   editRejectedConnection,
+  restoreRejectedConnection,
   editConnection,
   editRemark,
   updateCoordinates,

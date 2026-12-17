@@ -94,6 +94,8 @@ const applyToConnection = async (documentId, outcome) => {
         result.alreadyReceived = true;
         return false;
       }
+      // Sent for an earlier version of the order (it was edited since): kept on the request only.
+      const superseded = request.status === "SUPERSEDED";
       recordOutcome(request, outcome);
 
       const label = request.docType === "RMACD"
@@ -123,7 +125,7 @@ const applyToConnection = async (documentId, outcome) => {
         if (result.applied) form.signed = { ...outcome.partFiles.RMACD, uploadedAt: new Date() };
       } else {
         // After approval (or once cancelled / deleted) the official documents stay as they are.
-        result.applied = !areSignedDocumentsLocked(conn);
+        result.applied = !superseded && !areSignedDocumentsLocked(conn);
         if (result.applied) applySignedDocuments(conn, cafPoDocs(outcome.partFiles));
       }
       conn.history.push({
@@ -131,7 +133,9 @@ const applyToConnection = async (documentId, outcome) => {
         date: new Date(),
         note: result.applied
           ? `Signed ${label} received from DIVSign`
-          : `Signed ${label} received from DIVSign after it could no longer change; kept on the eSign request only`,
+          : superseded
+            ? `Signed ${label} received from DIVSign for an earlier version of the order; kept on the eSign request only`
+            : `Signed ${label} received from DIVSign after it could no longer change; kept on the eSign request only`,
       });
       return true;
     },
@@ -170,7 +174,9 @@ const applyToBatch = async (documentId, outcome) => {
     await saveWithRetry(
       () => Connection.findById(id),
       (conn) => {
-        locked = areSignedDocumentsLocked(conn);
+        // An order edited after rejection has its own CAF / PO, so the batch's signed copies don't fit it.
+        const ownDocuments = conn.generatedDocuments?.caf?.url && conn.generatedDocuments.caf.url !== batch.generatedDocuments?.caf?.url;
+        locked = ownDocuments || areSignedDocumentsLocked(conn);
         if (locked) return false;
         const labels = applySignedDocuments(conn, cafPoDocs(outcome.partFiles));
         conn.history.push({
