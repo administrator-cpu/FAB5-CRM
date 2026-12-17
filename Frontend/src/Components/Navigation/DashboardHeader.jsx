@@ -2,7 +2,8 @@ import React, { useState, useEffect } from "react";
 import SearchBar from "./SearchBar";
 import { useAuth } from "../../Context/AuthContext";
 import toast from "react-hot-toast";
-import { FileSpreadsheet, Loader2 } from "lucide-react";
+import { FileSpreadsheet, Loader2, Wrench } from "lucide-react";
+import { Link } from "react-router-dom";
 import { ipJustificationService } from "../../Services/ipJustificationService";
 
 function DashboardHeader() {
@@ -38,6 +39,13 @@ function DashboardHeader() {
       </div>
 
       <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 18, flex: "0 0 auto" }}>
+        {user?.role === "admin" && (
+          <Link to="/maintenance-mail" title="Mail customers about a planned maintenance"
+            style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 12, border: "1px solid #ddd8f0",
+              background: "#fff", color: "#4f46e5", fontSize: 13, fontWeight: 600 }}>
+            <Wrench size={15} /> Maintenance Mail
+          </Link>
+        )}
         {user?.role === "admin" && (
           <button type="button" onClick={exportIps} disabled={exporting} title="Download customers' IP addresses (Excel)"
             style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 12, border: "1px solid #ddd8f0",

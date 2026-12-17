@@ -634,5 +634,6 @@ module.exports = {
   sendConnectionEmail,
   sendTransactionEmail,
   sendChangeEmail,
-  sendViaEmailJS
+  sendViaEmailJS,
+  buildHtmlTemplate
 };

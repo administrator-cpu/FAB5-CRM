@@ -1,0 +1,164 @@
+const mongoose = require("mongoose");
+const Connection = require("../models/connectionModel");
+const MaintenanceMail = require("../models/maintenanceMail.model");
+const asyncHandler = require("../utils/asyncHandler");
+const AppError = require("../utils/AppError");
+const logger = require("../utils/logger");
+const { escapeRegex } = require("../utils/security");
+const { canAccessCustomer } = require("../utils/access");
+const { sendViaEmailJS, buildHtmlTemplate } = require("../services/sendEmail");
+const { MAINTENANCE_MAIL_FROM, maintenanceCc, parseMaintenance, parseDraft, buildMaintenanceMail } = require("../services/maintenanceMail.service");
+
+// Planned-maintenance mails: the user enters the telco LSIs the vendor says are affected, sees whose
+// circuits they are, and sends each customer one mail listing their affected FAB circuits.
+
+const MAX_LSIS = 300;
+// Connections that no longer carry service aren't mailed.
+const NOT_MAILED = ["Deleted", "Disconnected"];
+// Gap between two mails, to stay within the mail provider's rate limit.
+const SEND_GAP_MS = 600;
+
+const CONNECTION_FIELDS = "opportunityId fabCircuitId telecoCircuitId technicalDetails.telcoProvider status customer";
+const CUSTOMER_FIELDS = "name email managedBy";
+
+const summarize = (connection) => ({
+  _id: connection._id,
+  opportunityId: connection.opportunityId,
+  fabCircuitId: connection.fabCircuitId,
+  telecoCircuitId: connection.telecoCircuitId,
+  provider: connection.technicalDetails?.telcoProvider,
+  status: connection.status,
+  customer: connection.customer && { _id: connection.customer._id, name: connection.customer.name, email: connection.customer.email },
+});
+
+// Why a connection can't be mailed, or null.
+const problemOf = (user, connection) => {
+  if (!connection.customer) return "No customer";
+  if (!canAccessCustomer(user, connection.customer)) return "Not your customer";
+  if (NOT_MAILED.includes(connection.status)) return `Connection is ${connection.status}`;
+  if (!connection.fabCircuitId) return "No FAB circuit ID";
+  if (!connection.customer.email) return "Customer has no email";
+  return null;
+};
+
+// POST /api/maintenance-mails/lookup  { lsis: ["..."] }
+// For each LSI, the connections with that telco circuit ID (case ignored) and whether they can be mailed.
+const lookup = asyncHandler(async (req, res) => {
+  // The same LSI typed twice, in any letter case, counts once.
+  const lsis = [...new Map((Array.isArray(req.body.lsis) ? req.body.lsis : [])
+    .map((lsi) => String(lsi).trim()).filter(Boolean)
+    .map((lsi) => [lsi.toLowerCase(), lsi])).values()];
+  if (!lsis.length) throw new AppError("Enter at least one LSI", 400);
+  if (lsis.length > MAX_LSIS) throw new AppError(`Enter at most ${MAX_LSIS} LSIs at a time`, 400);
+
+  const connections = await Connection.find({
+    telecoCircuitId: { $in: lsis.map((lsi) => new RegExp(`^${escapeRegex(lsi)}$`, "i")) },
+    status: { $ne: "Deleted" },
+  }).select(CONNECTION_FIELDS).populate("customer", CUSTOMER_FIELDS).lean();
+
+  const results = lsis.map((lsi) => {
+    const matches = connections.filter((c) => c.telecoCircuitId.toLowerCase() === lsi.toLowerCase());
+    // An employee sees only that another customer's circuit exists, not whose it is.
+    return {
+      lsi,
+      connections: matches.map((c) => {
+        const problem = problemOf(req.user, c);
+        const data = problem === "Not your customer" ? { _id: c._id, telecoCircuitId: c.telecoCircuitId } : summarize(c);
+        return { ...data, problem };
+      }),
+    };
+  });
+  res.status(200).json({ success: true, results });
+});
+
+// Loads the chosen connections again and groups the mailable ones by customer.
+const loadRecipients = async (user, ids) => {
+  const unique = [...new Set((Array.isArray(ids) ? ids : []).map(String))];
+  if (!unique.length) throw new AppError("Choose at least one circuit", 400);
+  if (unique.length > MAX_LSIS) throw new AppError(`Choose at most ${MAX_LSIS} circuits at a time`, 400);
+  if (!unique.every((id) => mongoose.isValidObjectId(id))) throw new AppError("Invalid circuit", 400);
+
+  const connections = await Connection.find({ _id: { $in: unique } })
+    .select(CONNECTION_FIELDS).populate("customer", CUSTOMER_FIELDS).lean();
+  const byCustomer = new Map();
+  const skipped = [];
+  for (const connection of connections) {
+    const problem = problemOf(user, connection);
+    if (problem) { skipped.push({ _id: connection._id, telecoCircuitId: connection.telecoCircuitId, problem }); continue; }
+    const key = String(connection.customer._id);
+    if (!byCustomer.has(key)) byCustomer.set(key, { customer: connection.customer, circuits: [] });
+    byCustomer.get(key).circuits.push(connection);
+  }
+  const recipients = [...byCustomer.values()].map(({ customer, circuits }) => ({
+    customer: customer._id,
+    customerName: customer.name,
+    email: customer.email,
+    circuits: circuits
+      .sort((a, b) => a.fabCircuitId.localeCompare(b.fabCircuitId))
+      .map((c) => ({ connection: c._id, fabCircuitId: c.fabCircuitId, telecoCircuitId: c.telecoCircuitId })),
+  }));
+  if (!recipients.length) throw new AppError("None of the chosen circuits can be mailed", 400);
+  return { recipients, skipped };
+};
+
+// POST /api/maintenance-mails/preview  { subject, details, connectionIds, customer?, draft? }
+// The mail one customer would get (the given one, else the first), and who all would get one.
+// With draft: true the form may be unfinished: nothing is checked and missing values show as placeholders.
+const preview = asyncHandler(async (req, res) => {
+  const draft = req.body.draft === true;
+  const { subject, details } = draft ? parseDraft(req.body) : parseMaintenance(req.body);
+  const { recipients, skipped } = draft && !(req.body.connectionIds || []).length
+    ? { recipients: [], skipped: [] }
+    : await loadRecipients(req.user, req.body.connectionIds);
+  const shown = recipients.find((r) => String(r.customer) === String(req.body.customer)) || recipients[0];
+  const { cc, error: ccError } = maintenanceCc();
+  res.status(200).json({
+    success: true,
+    subject,
+    cc,
+    ccError,
+    // Wrapped as sendViaEmailJS wraps it, so the preview is the mail as received.
+    html: buildHtmlTemplate(buildMaintenanceMail(details, shown?.circuits || [])),
+    recipients: recipients.map(({ customer, customerName, email, circuits }) => ({ customer, customerName, email, circuits })),
+    skipped,
+  });
+});
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// POST /api/maintenance-mails/send  { subject, details, connectionIds }
+// Sends each customer their own mail, one after another, and keeps a record of the outcome.
+const send = asyncHandler(async (req, res) => {
+  const { subject, details } = parseMaintenance(req.body);
+  const { recipients, skipped } = await loadRecipients(req.user, req.body.connectionIds);
+
+  const { cc, error: ccError } = maintenanceCc();
+  if (ccError) throw new AppError(ccError, 500);
+
+  const record = await MaintenanceMail.create({ subject, details, cc, sentBy: req.user._id, recipients });
+  for (const [index, recipient] of recipients.entries()) {
+    if (index) await wait(SEND_GAP_MS);
+    try {
+      await sendViaEmailJS(subject, buildMaintenanceMail(details, recipient.circuits), recipient.email,
+        cc.filter((email) => email.toLowerCase() !== recipient.email.toLowerCase()), undefined, MAINTENANCE_MAIL_FROM);
+      recipient.status = "Sent";
+    } catch (error) {
+      recipient.status = "Failed";
+      recipient.error = error.message;
+    }
+  }
+  record.recipients = recipients;
+  await record.save();
+
+  const failed = recipients.filter((r) => r.status === "Failed").length;
+  logger.info("Maintenance mail sent", { id: record._id, subject, sent: recipients.length - failed, failed, by: req.user._id });
+  res.status(200).json({
+    success: true,
+    cc,
+    message: failed ? `Sent ${recipients.length - failed} of ${recipients.length} mails; ${failed} failed` : `Sent ${recipients.length} ${recipients.length > 1 ? "mails" : "mail"}`,
+    recipients: recipients.map(({ customerName, email, circuits, status, error }) => ({ customerName, email, circuits, status, error })),
+    skipped,
+  });
+});
+
+module.exports = { lookup, preview, send };

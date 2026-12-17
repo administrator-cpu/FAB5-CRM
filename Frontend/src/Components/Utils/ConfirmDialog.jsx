@@ -7,7 +7,7 @@ const TONES = {
 
 // Confirmation in the app's own style. Mount it to open it; children go between the title and the buttons.
 // A native modal <dialog>, so it sits above everything, keeps the focus inside and closes on Escape.
-const ConfirmDialog = ({ icon, tone = "success", title, confirmLabel, busyLabel, busy = false, disabled = false, onConfirm, onClose, children }) => {
+const ConfirmDialog = ({ icon, tone = "success", wide = false, title, confirmLabel, busyLabel, busy = false, disabled = false, onConfirm, onClose, children }) => {
   const ref = useRef(null);
   const colors = TONES[tone];
 
@@ -28,7 +28,7 @@ const ConfirmDialog = ({ icon, tone = "success", title, confirmLabel, busyLabel,
       aria-label={title}
       onCancel={(e) => { e.preventDefault(); if (!busy) onClose(); }}
       onClick={(e) => { if (e.target === ref.current && !busy) onClose(); }}
-      className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white p-0 shadow-xl backdrop:bg-black/60"
+      className={`m-auto w-[calc(100%-2rem)] ${wide ? "max-w-3xl" : "max-w-md"} rounded-2xl bg-white p-0 shadow-xl backdrop:bg-black/60`}
     >
       <form onSubmit={handleSubmit} className="p-6">
         <div className="flex items-center gap-3">
