@@ -2,13 +2,14 @@ const mongoose = require("mongoose");
 const Connection = require("../models/connectionModel");
 const MaintenanceMail = require("../models/maintenanceMail.model");
 const User = require("../models/userModel");
+const PoCounter = require("../models/poCounter.model");
 const ROLES = require("../constants/roles");
 const asyncHandler = require("../utils/asyncHandler");
 const AppError = require("../utils/AppError");
 const logger = require("../utils/logger");
 const { escapeRegex } = require("../utils/security");
 const { sendViaEmailJS, buildHtmlTemplate } = require("../services/sendEmail");
-const { MAINTENANCE_MAIL_FROM, maintenanceCc, parseMaintenance, parseDraft, buildMaintenanceMail } = require("../services/maintenanceMail.service");
+const { formatChangeId, MAINTENANCE_MAIL_FROM, maintenanceCc, parseMaintenance, parseDraft, buildMaintenanceMail } = require("../services/maintenanceMail.service");
 
 // Planned-maintenance mails (admins, and users an admin gave access): the user enters the telco LSIs the vendor says are affected, sees whose
 // circuits they are, and sends each customer one mail listing their affected FAB circuits.
@@ -21,6 +22,17 @@ const SEND_GAP_MS = 600;
 
 const CONNECTION_FIELDS = "opportunityId fabCircuitId telecoCircuitId technicalDetails.telcoProvider status customer";
 const CUSTOMER_FIELDS = "name email managedBy";
+
+// Change IDs count up in the shared counters collection (the one PO numbers use), under their own key.
+const CHANGE_ID_COUNTER = "maintenanceChangeId";
+const nextChangeId = async () => {
+  const counter = await PoCounter.findById(CHANGE_ID_COUNTER).lean();
+  return formatChangeId((counter?.sequenceValue || 0) + 1);
+};
+const takeChangeId = async () => {
+  const counter = await PoCounter.findByIdAndUpdate(CHANGE_ID_COUNTER, { $inc: { sequenceValue: 1 } }, { new: true, upsert: true });
+  return formatChangeId(counter.sequenceValue);
+};
 
 const summarize = (connection) => ({
   _id: connection._id,
@@ -105,8 +117,11 @@ const preview = asyncHandler(async (req, res) => {
     : await loadRecipients(req.user, req.body.connectionIds);
   const shown = recipients.find((r) => String(r.customer) === String(req.body.customer)) || recipients[0];
   const { cc, error: ccError } = maintenanceCc();
+  // The ID the next send will get; it is only taken when the mail is sent.
+  details.changeId = await nextChangeId();
   res.status(200).json({
     success: true,
+    changeId: details.changeId,
     subject,
     cc,
     ccError,
@@ -128,7 +143,9 @@ const send = asyncHandler(async (req, res) => {
   const { cc, error: ccError } = maintenanceCc();
   if (ccError) throw new AppError(ccError, 500);
 
-  const record = await MaintenanceMail.create({ subject, details, cc, sentBy: req.user._id, recipients });
+  const changeId = await takeChangeId();
+  details.changeId = changeId;
+  const record = await MaintenanceMail.create({ changeId, subject, details, cc, sentBy: req.user._id, recipients });
   for (const [index, recipient] of recipients.entries()) {
     if (index) await wait(SEND_GAP_MS);
     try {
@@ -144,11 +161,12 @@ const send = asyncHandler(async (req, res) => {
   await record.save();
 
   const failed = recipients.filter((r) => r.status === "Failed").length;
-  logger.info("Maintenance mail sent", { id: record._id, subject, sent: recipients.length - failed, failed, by: req.user._id });
+  logger.info("Maintenance mail sent", { id: record._id, changeId, subject, sent: recipients.length - failed, failed, by: req.user._id });
   res.status(200).json({
     success: true,
     cc,
-    message: failed ? `Sent ${recipients.length - failed} of ${recipients.length} mails; ${failed} failed` : `Sent ${recipients.length} ${recipients.length > 1 ? "mails" : "mail"}`,
+    changeId,
+    message: `${changeId}: ${failed ? `Sent ${recipients.length - failed} of ${recipients.length} mails; ${failed} failed` : `Sent ${recipients.length} ${recipients.length > 1 ? "mails" : "mail"}`}`,
     recipients: recipients.map(({ customerName, email, circuits, status, error }) => ({ customerName, email, circuits, status, error })),
     skipped,
   });
@@ -173,8 +191,8 @@ const history = asyncHandler(async (req, res) => {
     page,
     pages: Math.max(1, Math.ceil(total / HISTORY_PAGE_SIZE)),
     total,
-    sends: records.map(({ _id, subject, details, cc, sentBy, recipients, createdAt }) => ({
-      _id, subject, cc: cc || [], sentAt: createdAt, sentBy: sentBy?.name || "Unknown",
+    sends: records.map(({ _id, changeId, subject, details, cc, sentBy, recipients, createdAt }) => ({
+      _id, changeId, subject, cc: cc || [], sentAt: createdAt, sentBy: sentBy?.name || "Unknown",
       windowStart: details?.windowStart, windowEnd: details?.windowEnd, downtimeMinutes: details?.downtimeMinutes, activity: details?.activity,
       recipients: recipients.map(({ customerName, email, circuits, status, error }) => ({
         customerName, email, status: status || "Not sent", error,

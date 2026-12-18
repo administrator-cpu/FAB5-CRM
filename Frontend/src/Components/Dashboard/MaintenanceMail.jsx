@@ -308,6 +308,12 @@ function MaintenanceMail({ isAdmin }) {
           <section aria-labelledby="mm-details">
             <h2 id="mm-details" className="text-[16px] font-semibold text-[#1a1b21]">What's happening</h2>
             <p className="mt-1 text-[13px] text-[#6b6785]">From the vendor's notice. Times are in IST.</p>
+            {sheet.changeId && (
+              <p className="mt-3 text-[13px] text-[#6b6785]">
+                Change ID <span className="font-mono font-semibold text-[#1a1b21]">{sheet.changeId}</span>
+                <span className="text-[#8a86a3]"> · given to this maintenance when it's sent</span>
+              </p>
+            )}
             <div className="mt-4 grid gap-x-4 gap-y-4 sm:grid-cols-2">
               <Field label="Subject" className="sm:col-span-2">
                 <input value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={200}

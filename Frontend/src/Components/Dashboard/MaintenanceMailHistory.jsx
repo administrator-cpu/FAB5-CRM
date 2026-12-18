@@ -27,7 +27,10 @@ const Send = ({ send }) => {
         className={`flex w-full flex-wrap items-center gap-x-6 gap-y-1 rounded-xl px-5 py-3.5 text-left hover:bg-[#fbfaff] ${focusRing}`}>
         <span className="w-44 shrink-0 text-[13px] text-[#6b6785]">{formatDateTime(send.sentAt)}</span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[14px] font-semibold text-[#1a1b21]">{send.subject}</span>
+          <span className="block truncate text-[14px] font-semibold text-[#1a1b21]">
+            {send.changeId && <span className="mr-2 font-mono text-[#6c5ce7]">{send.changeId}</span>}
+            {send.subject}
+          </span>
           <span className="block text-[12px] text-[#8a86a3]">Sent by {send.sentBy}</span>
         </span>
         <span className="text-[13px] text-[#4b4863]">

@@ -26,6 +26,9 @@ const formatIst = (date) => {
     + `${pad(ist.getUTCHours())}:${pad(ist.getUTCMinutes())}:00 IST (GMT + 5:30)`;
 };
 
+// Our own change ID for each maintenance: FAB001, FAB002, … (FAB1000 after FAB999).
+const formatChangeId = (n) => `FAB${String(n).padStart(3, "0")}`;
+
 const hoursAndMinutes = (minutes) => `${Math.floor(minutes / 60)} hrs ${minutes % 60} minutes`;
 
 const TEXT_FIELDS = { activity: "Activity", benefit: "Benefit of Change", impact: "Impact" };
@@ -98,6 +101,7 @@ const buildMaintenanceMail = (details, circuits) => `
   <p>With respect to the <strong>planned</strong> maintenance activity, please find the details below:</p>
   <p><strong><u>Details of Maintenance:</u></strong></p>
   <table style="border-collapse:collapse;font-size:14px;max-width:640px;width:100%;">
+    ${row("Change ID", text(details.changeId, "Change ID"))}
     ${row("Scheduled Date", when(details.scheduledDate, "Scheduled date"))}
     ${row("Maintenance Window", `${when(details.windowStart, "Start")} to ${when(details.windowEnd, "End")}`)}
     ${row("Activity", text(details.activity, "Activity"))}
@@ -116,4 +120,4 @@ const buildMaintenanceMail = (details, circuits) => `
   <p>Regards,<br/>Customer Relationship Manager<br/>Fab Five Network Private Limited</p>
 `;
 
-module.exports = { MAINTENANCE_MAIL_FROM, maintenanceCc, parseMaintenance, parseDraft, buildMaintenanceMail, formatIst };
+module.exports = { formatChangeId, MAINTENANCE_MAIL_FROM, maintenanceCc, parseMaintenance, parseDraft, buildMaintenanceMail, formatIst };

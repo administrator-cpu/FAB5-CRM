@@ -15,6 +15,8 @@ const RecipientSchema = new mongoose.Schema({
 }, { _id: false });
 
 const MaintenanceMailSchema = new mongoose.Schema({
+  // FAB001, FAB002, …: one per send, the same in every customer's mail (older sends have none).
+  changeId: { type: String, unique: true, sparse: true },
   subject: { type: String, required: true },
   details: { type: Object, required: true },
   // Our own addresses copied on every mail (MAINTENANCE_EMAIL_CC at the time).
