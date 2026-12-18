@@ -266,7 +266,8 @@ const HISTORY_PAGE_SIZE = 20;
 // GET /api/maintenance-mails/history?page=1: sent maintenance mails, newest first.
 const history = asyncHandler(async (req, res) => {
   const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-  const [total, records] = await Promise.all([
+  const now = new Date();
+  const [total, records, customersMailed, underway, awaitingFollowUp, followUpsSent] = await Promise.all([
     MaintenanceMail.countDocuments(),
     MaintenanceMail.find()
       .sort({ createdAt: -1 })
@@ -275,12 +276,22 @@ const history = asyncHandler(async (req, res) => {
       .populate("sentBy", "name")
       .populate("followUp.sentBy", "name")
       .lean(),
+    // Totals over every send, for the summary above the list.
+    MaintenanceMail.aggregate([{ $unwind: "$recipients" }, { $match: { "recipients.status": "Sent" } }, { $count: "n" }]),
+    MaintenanceMail.countDocuments({ "details.windowStart": { $lte: now }, "details.windowEnd": { $gte: now } }),
+    MaintenanceMail.countDocuments({
+      "details.windowEnd": { $gte: new Date(now.getTime() - 12 * 60 * 60 * 1000) },
+      "followUp.state": { $exists: false },
+      "recipients.status": "Sent",
+    }),
+    MaintenanceMail.countDocuments({ "followUp.state": "Done", "followUp.recipients.status": "Sent" }),
   ]);
   res.status(200).json({
     success: true,
     page,
     pages: Math.max(1, Math.ceil(total / HISTORY_PAGE_SIZE)),
     total,
+    stats: { sends: total, customersMailed: customersMailed[0]?.n || 0, underway, awaitingFollowUp, followUpsSent },
     sends: records.map(({ _id, changeId, subject, details, cc, sentBy, recipients, createdAt, followUp }) => ({
       _id, changeId, subject, cc: cc || [], sentAt: createdAt, sentBy: sentBy?.name || "Unknown",
       followUpUntil: followUpDeadline(details),
