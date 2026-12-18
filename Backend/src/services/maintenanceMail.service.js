@@ -101,7 +101,7 @@ const buildMaintenanceMail = (details, circuits) => `
   <p>With respect to the <strong>planned</strong> maintenance activity, please find the details below:</p>
   <p><strong><u>Details of Maintenance:</u></strong></p>
   <table style="border-collapse:collapse;font-size:14px;max-width:640px;width:100%;">
-    ${row("Change ID", text(details.changeId, "Change ID"))}
+    ${details.changeId ? row("Change ID", escapeHtml(details.changeId)) : ""}
     ${row("Scheduled Date", when(details.scheduledDate, "Scheduled date"))}
     ${row("Maintenance Window", `${when(details.windowStart, "Start")} to ${when(details.windowEnd, "End")}`)}
     ${row("Activity", text(details.activity, "Activity"))}
@@ -120,4 +120,41 @@ const buildMaintenanceMail = (details, circuits) => `
   <p>Regards,<br/>Customer Relationship Manager<br/>Fab Five Network Private Limited</p>
 `;
 
-module.exports = { formatChangeId, MAINTENANCE_MAIL_FROM, maintenanceCc, parseMaintenance, parseDraft, buildMaintenanceMail, formatIst };
+// Follow-up to a sent maintenance mail: the activity was cancelled (postponed) or completed.
+// Sent to the same customers, with the original mail quoted below.
+const FOLLOW_UP_TYPES = ["Cancelled", "Completed"];
+// Follow-ups can be sent until this long after the maintenance window ends.
+const FOLLOW_UP_HOURS = 12;
+const followUpDeadline = (details) => {
+  const end = new Date(details?.windowEnd);
+  return Number.isNaN(end.getTime()) ? null : new Date(end.getTime() + FOLLOW_UP_HOURS * 60 * 60 * 1000);
+};
+
+const FOLLOW_UP_TEXT = {
+  Cancelled: [
+    "With respect to the maintenance activity, detailed in the below mail, we wish to inform you that the same has been <strong>Postponed till further notice</strong>. We apologize for any inconvenience due to this event. We look forward to your co-operation and a long term synergic association.",
+  ],
+  Completed: [
+    "With respect to the maintenance activity, detailed in the below mail, we wish to inform you that the same has been <strong>Completed successfully</strong>.",
+    "If you are still facing any problem with your circuit(s), our 24/7 Samadhan Portal/App would be glad to assist you. We thank you for your cooperation.",
+  ],
+};
+
+// original: { subject, details, sentAt }; circuits: [{ fabCircuitId }] of one customer.
+const buildFollowUpMail = (type, original, circuits) => `
+  <p>Hi All,</p>
+  ${FOLLOW_UP_TEXT[type].map((paragraph) => `<p>${paragraph}</p>`).join("")}
+  <br/>
+  <p>Regards,<br/>Customer Relationship Manager<br/>Fab Five Network Private Limited</p>
+  <hr style="border:none;border-top:1px solid #ccc;margin:20px 0;"/>
+  <p style="color:#555;font-size:13px;">
+    <strong>From:</strong> ${MAINTENANCE_MAIL_FROM}<br/>
+    <strong>Sent:</strong> ${formatIst(original.sentAt)}<br/>
+    <strong>Subject:</strong> ${escapeHtml(original.subject)}
+  </p>
+  <div style="border-left:3px solid #ccc;padding-left:14px;">
+    ${buildMaintenanceMail(original.details, circuits)}
+  </div>
+`;
+
+module.exports = { FOLLOW_UP_TYPES, followUpDeadline, buildFollowUpMail, formatChangeId, MAINTENANCE_MAIL_FROM, maintenanceCc, parseMaintenance, parseDraft, buildMaintenanceMail, formatIst };

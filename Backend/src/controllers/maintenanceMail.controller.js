@@ -9,7 +9,7 @@ const AppError = require("../utils/AppError");
 const logger = require("../utils/logger");
 const { escapeRegex } = require("../utils/security");
 const { sendViaEmailJS, buildHtmlTemplate } = require("../services/sendEmail");
-const { formatChangeId, MAINTENANCE_MAIL_FROM, maintenanceCc, parseMaintenance, parseDraft, buildMaintenanceMail } = require("../services/maintenanceMail.service");
+const { FOLLOW_UP_TYPES, followUpDeadline, buildFollowUpMail, formatChangeId, MAINTENANCE_MAIL_FROM, maintenanceCc, parseMaintenance, parseDraft, buildMaintenanceMail } = require("../services/maintenanceMail.service");
 
 // Planned-maintenance mails (admins, and users an admin gave access): the user enters the telco LSIs the vendor says are affected, sees whose
 // circuits they are, and sends each customer one mail listing their affected FAB circuits.
@@ -172,6 +172,95 @@ const send = asyncHandler(async (req, res) => {
   });
 });
 
+// Why no follow-up can be sent for this send now, or null.
+const followUpProblem = ({ details, recipients, followUp }) => {
+  if (followUp?.state === "Sending") return "A follow-up mail is being sent";
+  if (followUp?.state === "Done" && followUp.recipients.some((r) => r.status === "Sent")) return `The ${followUp.kind.toLowerCase()} mail was already sent`;
+  if (!recipients.some((r) => r.status === "Sent")) return "No customer got the maintenance mail";
+  const deadline = followUpDeadline(details);
+  if (!deadline || Date.now() > deadline.getTime()) return "Follow-up mails can only be sent until 12 hours after the window ends";
+  return null;
+};
+
+// The send a follow-up is for, with the customers who got its mail; throws when no follow-up can be sent.
+const loadForFollowUp = async (id, type) => {
+  if (!FOLLOW_UP_TYPES.includes(type)) throw new AppError("Choose Cancelled or Completed", 400);
+  if (!mongoose.isValidObjectId(id)) throw new AppError("Maintenance mail not found", 404);
+  const record = await MaintenanceMail.findById(id).lean();
+  if (!record) throw new AppError("Maintenance mail not found", 404);
+  const problem = followUpProblem(record);
+  if (problem) throw new AppError(problem, 400);
+  return { record, recipients: record.recipients.filter((r) => r.status === "Sent") };
+};
+
+const parseFollowUpSubject = (value, required) => {
+  const subject = String(value || "").trim();
+  if (required && !subject) throw new AppError("Subject is required", 400);
+  if (subject.length > 200) throw new AppError("Subject can be at most 200 characters", 400);
+  return subject;
+};
+const originalOf = (record) => ({ subject: record.subject, details: record.details, sentAt: record.createdAt });
+
+// POST /api/maintenance-mails/:id/follow-up/preview  { type, subject, customer? }
+// The follow-up one customer would get (the given one, else the first), and who all would get one.
+const followUpPreview = asyncHandler(async (req, res) => {
+  const { type } = req.body;
+  const { record, recipients } = await loadForFollowUp(req.params.id, type);
+  const shown = recipients.find((r) => String(r.customer) === String(req.body.customer)) || recipients[0];
+  const { cc, error: ccError } = maintenanceCc();
+  res.status(200).json({
+    success: true,
+    subject: parseFollowUpSubject(req.body.subject, false),
+    cc,
+    ccError,
+    followUpUntil: followUpDeadline(record.details),
+    html: buildHtmlTemplate(buildFollowUpMail(type, originalOf(record), shown.circuits)),
+    recipients: recipients.map(({ customer, customerName, email, circuits }) => ({ customer, customerName, email, circuits })),
+  });
+});
+
+// POST /api/maintenance-mails/:id/follow-up/send  { type, subject }
+// Sends the Cancelled / Completed mail to every customer who got the maintenance mail.
+const followUpSend = asyncHandler(async (req, res) => {
+  const { type } = req.body;
+  const subject = parseFollowUpSubject(req.body.subject, true);
+  const { record, recipients } = await loadForFollowUp(req.params.id, type);
+  const { cc, error: ccError } = maintenanceCc();
+  if (ccError) throw new AppError(ccError, 500);
+
+  // Claim the follow-up, so two people clicking at once can't both send it.
+  const claimed = await MaintenanceMail.findOneAndUpdate(
+    { _id: record._id, $or: [{ "followUp.state": { $exists: false } }, { "followUp.state": "Done", "followUp.recipients.status": { $ne: "Sent" } }] },
+    { $set: { followUp: { kind: type, state: "Sending", subject, sentBy: req.user._id, sentAt: new Date(), recipients: [] } } },
+    { new: true },
+  );
+  if (!claimed) throw new AppError("A follow-up mail was already sent for this maintenance", 409);
+
+  const outcomes = [];
+  for (const [index, recipient] of recipients.entries()) {
+    if (index) await wait(SEND_GAP_MS);
+    const outcome = { customerName: recipient.customerName, email: recipient.email };
+    try {
+      await sendViaEmailJS(subject, buildFollowUpMail(type, originalOf(record), recipient.circuits), recipient.email,
+        cc.filter((email) => email.toLowerCase() !== recipient.email.toLowerCase()), undefined, MAINTENANCE_MAIL_FROM);
+      outcome.status = "Sent";
+    } catch (error) {
+      outcome.status = "Failed";
+      outcome.error = error.message;
+    }
+    outcomes.push(outcome);
+  }
+  await MaintenanceMail.updateOne({ _id: record._id }, { $set: { "followUp.state": "Done", "followUp.recipients": outcomes } });
+
+  const failed = outcomes.filter((r) => r.status === "Failed").length;
+  logger.info("Maintenance follow-up sent", { id: record._id, changeId: record.changeId, type, sent: outcomes.length - failed, failed, by: req.user._id });
+  res.status(200).json({
+    success: true,
+    message: `${type} mail: ${failed ? `sent ${outcomes.length - failed} of ${outcomes.length}; ${failed} failed` : `sent to ${outcomes.length} ${outcomes.length > 1 ? "customers" : "customer"}`}`,
+    recipients: outcomes,
+  });
+});
+
 const HISTORY_PAGE_SIZE = 20;
 
 // GET /api/maintenance-mails/history?page=1: sent maintenance mails, newest first.
@@ -184,6 +273,7 @@ const history = asyncHandler(async (req, res) => {
       .skip((page - 1) * HISTORY_PAGE_SIZE)
       .limit(HISTORY_PAGE_SIZE)
       .populate("sentBy", "name")
+      .populate("followUp.sentBy", "name")
       .lean(),
   ]);
   res.status(200).json({
@@ -191,8 +281,15 @@ const history = asyncHandler(async (req, res) => {
     page,
     pages: Math.max(1, Math.ceil(total / HISTORY_PAGE_SIZE)),
     total,
-    sends: records.map(({ _id, changeId, subject, details, cc, sentBy, recipients, createdAt }) => ({
+    sends: records.map(({ _id, changeId, subject, details, cc, sentBy, recipients, createdAt, followUp }) => ({
       _id, changeId, subject, cc: cc || [], sentAt: createdAt, sentBy: sentBy?.name || "Unknown",
+      followUpUntil: followUpDeadline(details),
+      followUpBlocked: followUpProblem({ details, recipients, followUp }),
+      followUp: followUp?.kind ? {
+        type: followUp.kind, state: followUp.state, subject: followUp.subject, sentAt: followUp.sentAt,
+        sentBy: followUp.sentBy?.name || "Unknown",
+        recipients: (followUp.recipients || []).map(({ customerName, email, status, error }) => ({ customerName, email, status, error })),
+      } : null,
       windowStart: details?.windowStart, windowEnd: details?.windowEnd, downtimeMinutes: details?.downtimeMinutes, activity: details?.activity,
       recipients: recipients.map(({ customerName, email, circuits, status, error }) => ({
         customerName, email, status: status || "Not sent", error,
@@ -236,4 +333,4 @@ const setAccess = asyncHandler(async (req, res) => {
   });
 });
 
-module.exports = { lookup, preview, send, history, requireMaintenanceAccess, listAccess, setAccess };
+module.exports = { followUpPreview, followUpSend, lookup, preview, send, history, requireMaintenanceAccess, listAccess, setAccess };
