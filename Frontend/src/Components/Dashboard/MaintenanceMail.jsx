@@ -201,9 +201,10 @@ function MaintenanceMail({ isAdmin }) {
   return (
     <div className="h-screen min-w-0 flex-1 overflow-y-auto bg-[#f6f3fd] px-5 pb-10 pt-6 lg:px-8">
       <header>
-        <button type="button" onClick={() => navigate("/dashboard")}
+        {/* From History, back goes to the mail being written; from the mail, to the dashboard. */}
+        <button type="button" onClick={() => (view === "history" ? setView("compose") : navigate("/dashboard"))}
           className={`-ml-2 mb-2 inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[13px] font-medium text-[#6b6785] transition hover:bg-[#ece7fb] hover:text-[#1a1b21] ${focusRing}`}>
-          <ArrowLeft size={15} /> Dashboard
+          <ArrowLeft size={15} /> {view === "history" ? "Planned maintenance mail" : "Dashboard"}
         </button>
         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
           <div className="max-w-[68ch]">
