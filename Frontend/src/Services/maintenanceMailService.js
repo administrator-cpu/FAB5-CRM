@@ -26,6 +26,15 @@ export const maintenanceMailService = {
     const { data } = await api.patch(`/maintenance-mails/access/${userId}`, { allowed });
     return data;
   },
+  // Cancelled / Completed mail to the customers of one send. type: "Cancelled" | "Completed".
+  followUpPreview: async (id, payload) => {
+    const { data } = await api.post(`/maintenance-mails/${id}/follow-up/preview`, payload);
+    return data;
+  },
+  followUpSend: async (id, payload) => {
+    const { data } = await api.post(`/maintenance-mails/${id}/follow-up/send`, payload);
+    return data;
+  },
   send: async (payload) => {
     const { data } = await api.post("/maintenance-mails/send", payload);
     return data;

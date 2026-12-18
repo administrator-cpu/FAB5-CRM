@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useBlocker, useNavigate } from "react-router-dom";
 import { useAuth } from "../../Context/AuthContext";
-import { ArrowLeft, CheckCircle2, History, KeyRound, PenLine, Loader2, LogOut, Search, Send, XCircle } from "lucide-react";
+import { ArrowLeft, CheckCircle2, History, KeyRound, PenLine, Loader2, LogOut, RotateCcw, Search, Send, XCircle } from "lucide-react";
 import { handleRequest } from "../../Services/handleRequest";
 import { maintenanceMailService } from "../../Services/maintenanceMailService";
 import ConfirmDialog from "../Utils/ConfirmDialog";
@@ -15,7 +15,7 @@ import MaintenanceMailAccess from "./MaintenanceMailAccess";
 const FROM = "FAB5 Network <crm@fab5network.com>";
 const EMPTY = {
   scheduledDate: "", windowStart: "", windowEnd: "", activity: "",
-  benefit: "", impact: "",
+  benefit: "", impact: "", downtimeHours: "", downtimeMins: "",
 };
 const REQUIRED = {
   windowStart: "window start", windowEnd: "window end", scheduledDate: "scheduled date",
@@ -37,13 +37,21 @@ const Field = ({ label, hint, className = "", children }) => (
   </label>
 );
 
-const windowLength = (start, end) => {
+const hoursAndMinutes = (minutes) => `${Math.floor(minutes / 60)} hrs ${minutes % 60} minutes`;
+// Length of the maintenance window in minutes; 0 when it ends before it starts, null while either end is missing.
+const minutesBetween = (start, end) => {
   if (!start || !end) return null;
   const minutes = Math.round((new Date(end) - new Date(start)) / 60000);
-  if (minutes <= 0) return "The window has to end after it starts";
-  // The mail gives the whole window as the time the circuits are down.
-  return `Circuits down for ${Math.floor(minutes / 60)} hrs ${minutes % 60} minutes`;
+  return Number.isNaN(minutes) ? null : Math.max(0, minutes);
 };
+// The downtime boxes filled with the whole window, or emptied when there is no window yet.
+const downtimeOf = (minutes) => (minutes > 0
+  ? { downtimeHours: String(Math.floor(minutes / 60)), downtimeMins: String(minutes % 60) }
+  : { downtimeHours: "", downtimeMins: "" });
+// Minutes from the two boxes; null when both are empty.
+const downtimeMinutesOf = ({ downtimeHours, downtimeMins }) => (String(downtimeHours).trim() === "" && String(downtimeMins).trim() === ""
+  ? null
+  : (parseInt(downtimeHours, 10) || 0) * 60 + (parseInt(downtimeMins, 10) || 0));
 
 // The circuits found, one group per customer, since each group becomes one mail.
 const groupByCustomer = (results) => {
@@ -63,6 +71,8 @@ function MaintenanceMail({ isAdmin }) {
   const [finding, setFinding] = useState(false);
   const [subject, setSubject] = useState("");
   const [details, setDetails] = useState(EMPTY);
+  // Once the downtime is typed in, it stops following the window.
+  const [downtimeEdited, setDowntimeEdited] = useState(false);
   const [sheet, setSheet] = useState({ html: "", recipients: [] });
   const [viewing, setViewing] = useState(null);
   const [rendering, setRendering] = useState(false);
@@ -89,11 +99,27 @@ function MaintenanceMail({ isAdmin }) {
   }, [dirty]);
 
   const set = (key) => (e) => setValue(key, e.target.value);
-  const setValue = (key, value) => setDetails((d) => ({
-    ...d, [key]: value,
-    // The scheduled date follows the window start until it is changed by hand.
-    ...(key === "windowStart" && (!d.scheduledDate || d.scheduledDate === d.windowStart) && { scheduledDate: value }),
-  }));
+  const setValue = (key, value) => setDetails((d) => {
+    const next = {
+      ...d, [key]: value,
+      // The scheduled date follows the window start until it is changed by hand.
+      ...(key === "windowStart" && (!d.scheduledDate || d.scheduledDate === d.windowStart) && { scheduledDate: value }),
+    };
+    // The downtime follows the window until it is changed by hand to something else.
+    const following = !downtimeEdited || downtimeMinutesOf(d) === minutesBetween(d.windowStart, d.windowEnd);
+    if (following && (key === "windowStart" || key === "windowEnd")) {
+      return { ...next, ...downtimeOf(minutesBetween(next.windowStart, next.windowEnd)) };
+    }
+    return next;
+  });
+  const setDowntime = (key) => (e) => {
+    setDowntimeEdited(true);
+    setDetails((d) => ({ ...d, [key]: e.target.value.replace(/\D/g, "").slice(0, key === "downtimeMins" ? 2 : 4) }));
+  };
+  const resetDowntime = () => {
+    setDowntimeEdited(false);
+    setDetails((d) => ({ ...d, ...downtimeOf(minutesBetween(d.windowStart, d.windowEnd)) }));
+  };
 
   const find = async () => {
     const lsis = parseLsis(lsiText);
@@ -113,14 +139,18 @@ function MaintenanceMail({ isAdmin }) {
     return next;
   });
 
-  const payload = useMemo(() => ({
-    subject,
-    connectionIds: [...selected],
-    details: {
-      ...details,
-      scheduledDate: toIso(details.scheduledDate), windowStart: toIso(details.windowStart), windowEnd: toIso(details.windowEnd),
-    },
-  }), [subject, selected, details]);
+  const payload = useMemo(() => {
+    const { downtimeHours, downtimeMins, ...rest } = details;
+    return {
+      subject,
+      connectionIds: [...selected],
+      details: {
+        ...rest,
+        scheduledDate: toIso(details.scheduledDate), windowStart: toIso(details.windowStart), windowEnd: toIso(details.windowEnd),
+        downtimeMinutes: downtimeMinutesOf({ downtimeHours, downtimeMins }),
+      },
+    };
+  }, [subject, selected, details]);
 
   // Live preview: the server renders the draft shortly after the last change.
   useEffect(() => {
@@ -137,12 +167,20 @@ function MaintenanceMail({ isAdmin }) {
 
   const recipients = sheet.recipients || [];
   const shownCustomer = recipients.find((r) => r.customer === viewing)?.customer || recipients[0]?.customer;
+  const windowMinutes = minutesBetween(details.windowStart, details.windowEnd);
+  const downtimeMinutes = downtimeMinutesOf(details);
+  const downtimeProblem = downtimeMinutes === null || !windowMinutes ? null
+    : downtimeMinutes < 1 ? "Downtime has to be at least 1 minute"
+    : Number(details.downtimeMins) > 59 ? "Minutes go up to 59"
+    : downtimeMinutes > windowMinutes ? `Can't be longer than the window (${hoursAndMinutes(windowMinutes)})`
+    : null;
   const missing = [
     !subject.trim() && "subject",
     ...Object.entries(REQUIRED).filter(([key]) => String(details[key]).trim() === "").map(([, label]) => label),
+    downtimeMinutes === null && "downtime",
   ].filter(Boolean);
   const cc = sheet.cc || [];
-  const canSend = selected.size > 0 && missing.length === 0 && !sheet.ccError;
+  const canSend = selected.size > 0 && missing.length === 0 && !downtimeProblem && windowMinutes > 0 && !sheet.ccError;
 
   const send = async () => {
     setSending(true);
@@ -155,14 +193,18 @@ function MaintenanceMail({ isAdmin }) {
   const groups = results ? groupByCustomer(results) : [];
   const notFound = (results || []).filter((r) => !r.connections.length).map((r) => r.lsi);
   const lsiCount = parseLsis(lsiText).length;
-  const span = windowLength(details.windowStart, details.windowEnd);
+  const span = windowMinutes === null ? null
+    : windowMinutes === 0 ? "The window has to end after it starts"
+    : `The window is ${hoursAndMinutes(windowMinutes)}`;
+  const downtimeDiffers = windowMinutes > 0 && downtimeMinutes !== windowMinutes;
 
   return (
     <div className="h-screen min-w-0 flex-1 overflow-y-auto bg-[#f6f3fd] px-5 pb-10 pt-6 lg:px-8">
       <header>
-        <button type="button" onClick={() => navigate("/dashboard")}
+        {/* From History, back goes to the mail being written; from the mail, to the dashboard. */}
+        <button type="button" onClick={() => (view === "history" ? setView("compose") : navigate("/dashboard"))}
           className={`-ml-2 mb-2 inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[13px] font-medium text-[#6b6785] transition hover:bg-[#ece7fb] hover:text-[#1a1b21] ${focusRing}`}>
-          <ArrowLeft size={15} /> Dashboard
+          <ArrowLeft size={15} /> {view === "history" ? "Planned maintenance mail" : "Dashboard"}
         </button>
         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
           <div className="max-w-[68ch]">
@@ -267,7 +309,17 @@ function MaintenanceMail({ isAdmin }) {
           <section aria-labelledby="mm-details">
             <h2 id="mm-details" className="text-[16px] font-semibold text-[#1a1b21]">What's happening</h2>
             <p className="mt-1 text-[13px] text-[#6b6785]">From the vendor's notice. Times are in IST.</p>
+            {sheet.changeId && (
+              <p className="mt-3 text-[13px] text-[#6b6785]">
+                Change ID <span className="font-mono font-semibold text-[#1a1b21]">{sheet.changeId}</span>
+                <span className="text-[#8a86a3]"> · given to this maintenance when it's sent</span>
+              </p>
+            )}
             <div className="mt-4 grid gap-x-4 gap-y-4 sm:grid-cols-2">
+              <Field label="Subject" className="sm:col-span-2">
+                <input value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={200}
+                  placeholder="Planned maintenance on 16 Dec 2026" className={field} />
+              </Field>
               <Field label="Window starts">
                 <input type="datetime-local" value={details.windowStart} onChange={set("windowStart")} className={field} />
               </Field>
@@ -277,7 +329,31 @@ function MaintenanceMail({ isAdmin }) {
               <Field label="Scheduled date" hint="Usually when the window starts">
                 <input type="datetime-local" value={details.scheduledDate} onChange={set("scheduledDate")} className={field} />
               </Field>
-              <Field label="Impact">
+              <div role="group" aria-labelledby="mm-downtime" className="flex flex-col gap-1.5">
+                <span id="mm-downtime" className="text-[13px] font-medium text-[#4b4863]">Downtime</span>
+                <div className="flex items-center gap-2">
+                  <input value={details.downtimeHours} onChange={setDowntime("downtimeHours")} inputMode="numeric" aria-label="Downtime hours"
+                    placeholder="0" aria-invalid={Boolean(downtimeProblem)} className={`${field} w-20 text-right`} />
+                  <span className="text-[13px] text-[#6b6785]">hrs</span>
+                  <input value={details.downtimeMins} onChange={setDowntime("downtimeMins")} inputMode="numeric" aria-label="Downtime minutes"
+                    placeholder="0" aria-invalid={Boolean(downtimeProblem)} className={`${field} w-20 text-right`} />
+                  <span className="text-[13px] text-[#6b6785]">min</span>
+                </div>
+                {downtimeProblem
+                  ? <span className="text-[12px] text-red-700">{downtimeProblem}</span>
+                  : downtimeEdited && downtimeDiffers
+                    ? (
+                      <span className="flex flex-wrap items-center gap-x-2 text-[12px] text-[#8a86a3]">
+                        Part of the window
+                        <button type="button" onClick={resetDowntime}
+                          className={`inline-flex items-center gap-1 rounded font-medium text-[#6c5ce7] hover:text-[#5a4bd4] ${focusRing}`}>
+                          <RotateCcw size={12} /> Use the whole window
+                        </button>
+                      </span>
+                    )
+                    : <span className="text-[12px] text-[#8a86a3]">The whole window, unless you change it</span>}
+              </div>
+              <Field label="Impact" className="sm:col-span-2">
                 <input value={details.impact} onChange={set("impact")} maxLength={500} placeholder="Service Affecting" className={field} />
               </Field>
               <Field label="Activity" className="sm:col-span-2">
@@ -322,12 +398,12 @@ function MaintenanceMail({ isAdmin }) {
                     : <span className="text-[#b45309]">No CC set on the server (MAINTENANCE_EMAIL_CC), so there's no copy for our records</span>}
               </dd>
             </div>
-            <div className="flex items-center gap-4 px-5 py-1.5">
-              <dt className="w-14 shrink-0 text-[#8a86a3]"><label htmlFor="mm-subject">Subject</label></dt>
-              <dd className="min-w-0 flex-1">
-                <input id="mm-subject" value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={200}
-                  placeholder="Planned maintenance on 16 Dec 2026"
-                  className="w-full rounded-md border-0 bg-transparent px-0 py-1.5 text-[16px] font-semibold text-[#1a1b21] placeholder:font-normal placeholder:text-[#a39fb8] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6c5ce7]/30" />
+            <div className="flex items-center gap-4 px-5 py-3">
+              <dt className="w-14 shrink-0 text-[#8a86a3]">Subject</dt>
+              <dd className="min-w-0 flex-1 break-words">
+                {subject.trim()
+                  ? <span className="text-[16px] font-semibold text-[#1a1b21]">{subject.trim()}</span>
+                  : <span className="text-[14px] text-[#a39fb8]">Fill in the subject on the left</span>}
               </dd>
             </div>
           </dl>

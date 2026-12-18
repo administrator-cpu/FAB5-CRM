@@ -26,6 +26,11 @@ const formatIst = (date) => {
     + `${pad(ist.getUTCHours())}:${pad(ist.getUTCMinutes())}:00 IST (GMT + 5:30)`;
 };
 
+// Our own change ID for each maintenance: FAB001, FAB002, … (FAB1000 after FAB999).
+const formatChangeId = (n) => `FAB${String(n).padStart(3, "0")}`;
+
+const hoursAndMinutes = (minutes) => `${Math.floor(minutes / 60)} hrs ${minutes % 60} minutes`;
+
 const TEXT_FIELDS = { activity: "Activity", benefit: "Benefit of Change", impact: "Impact" };
 const MAX_TEXT = 500;
 
@@ -49,6 +54,15 @@ const parseMaintenance = (body) => {
     details[key] = date;
   }
   if (details.windowEnd <= details.windowStart) throw new AppError("The maintenance window must end after it starts", 400);
+
+  // How long the circuits are actually down, in minutes: the whole window or less (e.g. 3 hours of a 6-hour window).
+  const rawDowntime = input.downtimeMinutes;
+  if (rawDowntime === undefined || rawDowntime === null || String(rawDowntime).trim() === "") throw new AppError("Downtime is required", 400);
+  const downtimeMinutes = Number(rawDowntime);
+  if (!Number.isInteger(downtimeMinutes) || downtimeMinutes < 1) throw new AppError("Downtime must be a whole number of minutes, at least 1", 400);
+  const windowMinutes = Math.round((details.windowEnd - details.windowStart) / 60000);
+  if (downtimeMinutes > windowMinutes) throw new AppError(`Downtime can't be longer than the maintenance window (${hoursAndMinutes(windowMinutes)})`, 400);
+  details.downtimeMinutes = downtimeMinutes;
   return { subject, details };
 };
 
@@ -64,15 +78,16 @@ const parseDraft = (body) => {
   const details = {};
   for (const key of Object.keys(TEXT_FIELDS)) details[key] = clip(input[key], MAX_TEXT);
   for (const key of ["scheduledDate", "windowStart", "windowEnd"]) details[key] = input[key] || null;
+  const downtimeMinutes = Number(input.downtimeMinutes);
+  details.downtimeMinutes = input.downtimeMinutes !== null && input.downtimeMinutes !== undefined && String(input.downtimeMinutes).trim() !== ""
+    && Number.isInteger(downtimeMinutes) && downtimeMinutes > 0 ? downtimeMinutes : null;
   return { subject: clip(body.subject, 200), details };
 };
 
-// The circuits are taken to be down for the whole maintenance window.
-const downtime = ({ windowStart, windowEnd }) => {
-  const minutes = Math.round((new Date(windowEnd) - new Date(windowStart)) / 60000);
-  if (!(minutes > 0)) return `${placeholder("0")} hrs ${placeholder("0")} minutes`;
-  return `${Math.floor(minutes / 60)} hrs ${minutes % 60} minutes`;
-};
+// The downtime the user gave (it starts as the whole window in the form); a placeholder until there is one.
+const downtime = ({ downtimeMinutes }) => (Number.isInteger(downtimeMinutes) && downtimeMinutes > 0
+  ? hoursAndMinutes(downtimeMinutes)
+  : `${placeholder("0")} hrs ${placeholder("0")} minutes`);
 
 const row = (label, value) => `
   <tr>
@@ -86,6 +101,7 @@ const buildMaintenanceMail = (details, circuits) => `
   <p>With respect to the <strong>planned</strong> maintenance activity, please find the details below:</p>
   <p><strong><u>Details of Maintenance:</u></strong></p>
   <table style="border-collapse:collapse;font-size:14px;max-width:640px;width:100%;">
+    ${details.changeId ? row("Change ID", escapeHtml(details.changeId)) : ""}
     ${row("Scheduled Date", when(details.scheduledDate, "Scheduled date"))}
     ${row("Maintenance Window", `${when(details.windowStart, "Start")} to ${when(details.windowEnd, "End")}`)}
     ${row("Activity", text(details.activity, "Activity"))}
@@ -104,4 +120,41 @@ const buildMaintenanceMail = (details, circuits) => `
   <p>Regards,<br/>Customer Relationship Manager<br/>Fab Five Network Private Limited</p>
 `;
 
-module.exports = { MAINTENANCE_MAIL_FROM, maintenanceCc, parseMaintenance, parseDraft, buildMaintenanceMail, formatIst };
+// Follow-up to a sent maintenance mail: the activity was cancelled (postponed) or completed.
+// Sent to the same customers, with the original mail quoted below.
+const FOLLOW_UP_TYPES = ["Cancelled", "Completed"];
+// Follow-ups can be sent until this long after the maintenance window ends.
+const FOLLOW_UP_HOURS = 12;
+const followUpDeadline = (details) => {
+  const end = new Date(details?.windowEnd);
+  return Number.isNaN(end.getTime()) ? null : new Date(end.getTime() + FOLLOW_UP_HOURS * 60 * 60 * 1000);
+};
+
+const FOLLOW_UP_TEXT = {
+  Cancelled: [
+    "With respect to the maintenance activity, detailed in the below mail, we wish to inform you that the same has been <strong>Postponed till further notice</strong>. We apologize for any inconvenience due to this event. We look forward to your co-operation and a long term synergic association.",
+  ],
+  Completed: [
+    "With respect to the maintenance activity, detailed in the below mail, we wish to inform you that the same has been <strong>Completed successfully</strong>.",
+    "If you are still facing any problem with your circuit(s), our 24/7 Samadhan Portal/App would be glad to assist you. We thank you for your cooperation.",
+  ],
+};
+
+// original: { subject, details, sentAt }; circuits: [{ fabCircuitId }] of one customer.
+const buildFollowUpMail = (type, original, circuits) => `
+  <p>Hi All,</p>
+  ${FOLLOW_UP_TEXT[type].map((paragraph) => `<p>${paragraph}</p>`).join("")}
+  <br/>
+  <p>Regards,<br/>Customer Relationship Manager<br/>Fab Five Network Private Limited</p>
+  <hr style="border:none;border-top:1px solid #ccc;margin:20px 0;"/>
+  <p style="color:#555;font-size:13px;">
+    <strong>From:</strong> ${MAINTENANCE_MAIL_FROM}<br/>
+    <strong>Sent:</strong> ${formatIst(original.sentAt)}<br/>
+    <strong>Subject:</strong> ${escapeHtml(original.subject)}
+  </p>
+  <div style="border-left:3px solid #ccc;padding-left:14px;">
+    ${buildMaintenanceMail(original.details, circuits)}
+  </div>
+`;
+
+module.exports = { FOLLOW_UP_TYPES, followUpDeadline, buildFollowUpMail, formatChangeId, MAINTENANCE_MAIL_FROM, maintenanceCc, parseMaintenance, parseDraft, buildMaintenanceMail, formatIst };
