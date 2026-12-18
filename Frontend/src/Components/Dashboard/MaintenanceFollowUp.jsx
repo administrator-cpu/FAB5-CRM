@@ -14,21 +14,24 @@ const formatDateTime = (value) => new Date(value).toLocaleString("en-IN", {
 });
 
 const KIND = {
-  Cancelled: { title: "Cancellation mail", Icon: Ban, tone: "bg-amber-50 text-amber-700", placeholder: "Maintenance postponed" },
-  Completed: { title: "Completion mail", Icon: CheckCheck, tone: "bg-emerald-50 text-emerald-700", placeholder: "Maintenance completed" },
+  Cancelled: { title: "Cancellation mail", Icon: Ban, tone: "bg-amber-50 text-amber-700", prefix: "Maintenance Postponed" },
+  Completed: { title: "Completion mail", Icon: CheckCheck, tone: "bg-emerald-50 text-emerald-700", prefix: "Maintenance Completed" },
 };
 
 const MaintenanceFollowUp = ({ send, type, onClose, onSent }) => {
   const ref = useRef(null);
   const latest = useRef(0);
   const subjectRef = useRef(null);
-  const [subject, setSubject] = useState("");
+  // Starts as "Maintenance Postponed: FAB001" / "Maintenance Completed: FAB001"; the user can change it.
+  // Older sends have no Change ID, so their own subject stands in.
+  const suggested = `${KIND[type].prefix}: ${send.changeId || send.subject}`;
+  const [subject, setSubject] = useState(suggested);
   const [viewing, setViewing] = useState(null);
   const [sheet, setSheet] = useState(null);
   const [problem, setProblem] = useState(null);
   const [rendering, setRendering] = useState(false);
   const [sending, setSending] = useState(false);
-  const { title, Icon, tone, placeholder } = KIND[type];
+  const { title, Icon, tone } = KIND[type];
 
   useEffect(() => {
     const dialog = ref.current;
@@ -90,7 +93,7 @@ const MaintenanceFollowUp = ({ send, type, onClose, onSent }) => {
           <label className="flex flex-col gap-1.5">
             <span className="text-[13px] font-medium text-[#4b4863]">Subject</span>
             <input value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={200} ref={subjectRef} required
-              placeholder={`${placeholder}: ${send.subject}`}
+              placeholder={suggested}
               className="w-full rounded-lg border border-[#e4def2] bg-white px-3 py-2 text-[14px] text-[#1a1b21] placeholder:text-[#a39fb8] focus:outline-none focus-visible:border-[#6c5ce7] focus-visible:ring-2 focus-visible:ring-[#6c5ce7]/25" />
           </label>
 
