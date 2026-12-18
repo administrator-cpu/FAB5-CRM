@@ -175,7 +175,7 @@ const history = asyncHandler(async (req, res) => {
     total,
     sends: records.map(({ _id, subject, details, cc, sentBy, recipients, createdAt }) => ({
       _id, subject, cc: cc || [], sentAt: createdAt, sentBy: sentBy?.name || "Unknown",
-      windowStart: details?.windowStart, windowEnd: details?.windowEnd, activity: details?.activity,
+      windowStart: details?.windowStart, windowEnd: details?.windowEnd, downtimeMinutes: details?.downtimeMinutes, activity: details?.activity,
       recipients: recipients.map(({ customerName, email, circuits, status, error }) => ({
         customerName, email, status: status || "Not sent", error,
         circuits: circuits.map((c) => ({ fabCircuitId: c.fabCircuitId, telecoCircuitId: c.telecoCircuitId })),

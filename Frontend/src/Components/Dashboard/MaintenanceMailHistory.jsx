@@ -41,6 +41,7 @@ const Send = ({ send }) => {
         <div className="border-t border-[#efebf8] px-5 pb-4 pt-3">
           <dl className="grid gap-x-4 gap-y-1 text-[13px] sm:grid-cols-[auto_1fr]">
             {timeWindow && <><dt className="text-[#8a86a3]">Window</dt><dd className="text-[#4b4863]">{timeWindow}</dd></>}
+            {send.downtimeMinutes > 0 && <><dt className="text-[#8a86a3]">Downtime</dt><dd className="text-[#4b4863]">{Math.floor(send.downtimeMinutes / 60)} hrs {send.downtimeMinutes % 60} minutes</dd></>}
             {send.activity && <><dt className="text-[#8a86a3]">Activity</dt><dd className="text-[#4b4863]">{send.activity}</dd></>}
             <dt className="text-[#8a86a3]">CC</dt>
             <dd className="break-words text-[#4b4863]">{send.cc.length ? send.cc.join(", ") : "None"}</dd>

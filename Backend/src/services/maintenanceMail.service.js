@@ -26,6 +26,8 @@ const formatIst = (date) => {
     + `${pad(ist.getUTCHours())}:${pad(ist.getUTCMinutes())}:00 IST (GMT + 5:30)`;
 };
 
+const hoursAndMinutes = (minutes) => `${Math.floor(minutes / 60)} hrs ${minutes % 60} minutes`;
+
 const TEXT_FIELDS = { activity: "Activity", benefit: "Benefit of Change", impact: "Impact" };
 const MAX_TEXT = 500;
 
@@ -49,6 +51,15 @@ const parseMaintenance = (body) => {
     details[key] = date;
   }
   if (details.windowEnd <= details.windowStart) throw new AppError("The maintenance window must end after it starts", 400);
+
+  // How long the circuits are actually down, in minutes: the whole window or less (e.g. 3 hours of a 6-hour window).
+  const rawDowntime = input.downtimeMinutes;
+  if (rawDowntime === undefined || rawDowntime === null || String(rawDowntime).trim() === "") throw new AppError("Downtime is required", 400);
+  const downtimeMinutes = Number(rawDowntime);
+  if (!Number.isInteger(downtimeMinutes) || downtimeMinutes < 1) throw new AppError("Downtime must be a whole number of minutes, at least 1", 400);
+  const windowMinutes = Math.round((details.windowEnd - details.windowStart) / 60000);
+  if (downtimeMinutes > windowMinutes) throw new AppError(`Downtime can't be longer than the maintenance window (${hoursAndMinutes(windowMinutes)})`, 400);
+  details.downtimeMinutes = downtimeMinutes;
   return { subject, details };
 };
 
@@ -64,15 +75,16 @@ const parseDraft = (body) => {
   const details = {};
   for (const key of Object.keys(TEXT_FIELDS)) details[key] = clip(input[key], MAX_TEXT);
   for (const key of ["scheduledDate", "windowStart", "windowEnd"]) details[key] = input[key] || null;
+  const downtimeMinutes = Number(input.downtimeMinutes);
+  details.downtimeMinutes = input.downtimeMinutes !== null && input.downtimeMinutes !== undefined && String(input.downtimeMinutes).trim() !== ""
+    && Number.isInteger(downtimeMinutes) && downtimeMinutes > 0 ? downtimeMinutes : null;
   return { subject: clip(body.subject, 200), details };
 };
 
-// The circuits are taken to be down for the whole maintenance window.
-const downtime = ({ windowStart, windowEnd }) => {
-  const minutes = Math.round((new Date(windowEnd) - new Date(windowStart)) / 60000);
-  if (!(minutes > 0)) return `${placeholder("0")} hrs ${placeholder("0")} minutes`;
-  return `${Math.floor(minutes / 60)} hrs ${minutes % 60} minutes`;
-};
+// The downtime the user gave (it starts as the whole window in the form); a placeholder until there is one.
+const downtime = ({ downtimeMinutes }) => (Number.isInteger(downtimeMinutes) && downtimeMinutes > 0
+  ? hoursAndMinutes(downtimeMinutes)
+  : `${placeholder("0")} hrs ${placeholder("0")} minutes`);
 
 const row = (label, value) => `
   <tr>
